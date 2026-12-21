@@ -1,6 +1,6 @@
 # Tomato Live — Architecture & Engineering Design
 
-Tomato Live is a **modular monolith** built on Java 21, Spring Boot 3.3, PostgreSQL 16, and Redis 7 designed to reliably handle ~50,000 food-delivery orders per day within a single city.
+Tomato Live is a **modular monolith** built on Java 25, Spring Boot 3.5, PostgreSQL 16, and Redis 7 designed to reliably handle ~50,000 food-delivery orders per day within a single city.
 
 ## Why a Modular Monolith?
 
@@ -25,7 +25,7 @@ flowchart TB
         P["Payment Gateway"]
     end
 
-    subgraph App["Tomato Live — Spring Boot 3.3 Modular Monolith"]
+    subgraph App["Tomato Live — Spring Boot 3.5 Modular Monolith"]
         SEC["JWT Auth + RBAC + RateLimitFilter"]
         ORD["Order Service & State Machine"]
         PAY["Raw-Body HMAC Webhook Verifier"]

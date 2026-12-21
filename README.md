@@ -1,6 +1,6 @@
 # Tomato Live
 
-A production-style **food delivery order dispatch and live-tracking backend** built with **Java 21, Spring Boot 3.3, PostgreSQL 16, Flyway, and Redis 7**.
+A production-style **food delivery order dispatch and live-tracking backend** built with **Java 25, Spring Boot 3.5, PostgreSQL 16, Flyway, and Redis 7**.
 
 Designed to handle ~50,000 orders/day in a single city with strict concurrency correctness, HMAC-SHA256 raw-body payment webhooks, Redis GEO rider discovery, asynchronous Redis Streams dispatch, SSE live tracking with ETA updates, database-grounded AI support, exact automated evaluation hooks, and a smooth-scroll 3D editorial operations landing page & live console.
 
@@ -26,11 +26,11 @@ Designed to handle ~50,000 orders/day in a single city with strict concurrency c
 
 ## Technology Stack
 
-- **Backend:** Java 21, Spring Boot 3.3.4, Maven, Spring Web, Spring Security, Spring Data JPA, Hibernate, Bean Validation, SSE
+- **Backend:** Java 25, Spring Boot 3.5.16, Maven, Spring Web, Spring Security, Spring Data JPA, Hibernate, Bean Validation, SSE
 - **Database:** PostgreSQL 16, Flyway (`V1__init_schema.sql`)
 - **Cache / Geo / Queue / PubSub:** Redis 7 (`GEOADD`/`GEOSEARCH`, `ZSET`, Redis Streams, Redis Pub/Sub)
 - **Auth:** JJWT 0.12.6 (HMAC JWT), BCrypt
-- **Docs:** Springdoc OpenAPI 2.6.0 (Swagger UI at `/docs`)
+- **Docs:** Springdoc OpenAPI 2.8.17 (Swagger UI at `/docs`)
 - **AI:** OpenAI Chat Completions tool/function calling (with deterministic database fallback when unconfigured)
 - **Testing:** JUnit 5, Spring Boot Test, MockMvc, H2 (PostgreSQL mode), Testcontainers (PostgreSQL 16)
 - **Deployment:** Docker (multi-stage non-root build), Docker Compose, Render (`render.yaml`)
@@ -56,7 +56,7 @@ Services started:
 ## Local Development (Without Docker for App)
 
 ### Prerequisites
-- Java 21 (JDK)
+- Java 25 (JDK)
 - Maven 3.9+
 - PostgreSQL 16 running on `localhost:5432` with database `tomato_live`
 - Redis 7 running on `localhost:6379`
