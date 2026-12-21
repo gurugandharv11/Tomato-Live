@@ -1,0 +1,26 @@
+# Compiled output
+target/
+*.class
+*.jar
+*.war
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+application-local.yml
+*.pem
+*.key
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Logs & temp
+logs/
+*.log
+tmp/
+node_modules/

@@ -1,0 +1,95 @@
+spring:
+  application:
+    name: tomato-live
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:dev}
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/tomato_live}
+    username: ${DATABASE_USERNAME:postgres}
+    password: ${DATABASE_PASSWORD:change_me}
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 15000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        format_sql: false
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 3000ms
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+
+server:
+  port: ${PORT:${SERVER_PORT:8080}}
+  shutdown: graceful
+  error:
+    include-stacktrace: never
+    include-message: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: when_authorized
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /docs
+    operations-sorter: method
+    tags-sorter: alpha
+    display-request-duration: true
+
+app:
+  security:
+    jwt-secret: ${JWT_SECRET:dev_only_tomato_live_jwt_secret_change_in_production_2026}
+    jwt-expiration-ms: ${JWT_EXPIRATION_MS:86400000}
+    frontend-origin: ${FRONTEND_ORIGIN:http://localhost:3000}
+  payment:
+    webhook-secret: ${PAYMENT_WEBHOOK_SECRET:whsec_aiopen_r2_test}
+    webhook-tolerance-seconds: ${PAYMENT_WEBHOOK_TOLERANCE_SECONDS:300}
+  dispatch:
+    offer-ttl-seconds: 30
+    rider-offline-seconds: 60
+    search-radius-km: 15.0
+    max-candidates: 25
+    stream-key: tomato:dispatch:orders
+    consumer-group: dispatch-workers
+    avg-speed-kmph: 24.0
+    enable-worker: true
+    enable-scheduler: true
+    worker-poll-interval-ms: 500
+    expiry-check-interval-ms: 2000
+    offline-check-interval-ms: 10000
+  eval:
+    mode: ${EVAL_MODE:false}
+  ai:
+    api-key: ${OPENAI_API_KEY:}
+    model: ${OPENAI_MODEL:gpt-4o-mini}
+    base-url: ${OPENAI_BASE_URL:https://api.openai.com/v1}
+    timeout-seconds: 15
+  rate-limit:
+    enabled: true
+    auth-requests-per-minute: 60
+    order-requests-per-minute: 120
+    webhook-requests-per-minute: 300
+    support-requests-per-minute: 40

@@ -1,0 +1,24 @@
+spring:
+  jpa:
+    show-sql: false
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+app:
+  security:
+    jwt-secret: ${JWT_SECRET}
+    frontend-origin: ${FRONTEND_ORIGIN}
+  payment:
+    webhook-secret: ${PAYMENT_WEBHOOK_SECRET}
+  eval:
+    mode: ${EVAL_MODE:false}
+
+management:
+  endpoint:
+    health:
+      show-details: never
+
+logging:
+  level:
+    root: INFO
+    com.tomato.live: INFO

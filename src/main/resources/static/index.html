@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tomato Live — City Dispatch &amp; Live Tracking Engine</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,400&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <div class="scroll-progress" id="scrollProgress" aria-hidden="true"></div>
+
+  <header class="topbar" id="topbar">
+    <div class="topbar-inner">
+      <a href="#top" class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name">Tomato <em>Live</em></span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#lifecycle">Lifecycle</a>
+        <a href="#dispatch">Dispatch</a>
+        <a href="#architecture">Guarantees</a>
+        <a href="#workbench">Live Console</a>
+      </nav>
+      <div class="nav-actions">
+        <span class="health-pill" id="healthPill" title="Backend status">
+          <span class="health-dot"></span>
+          <span id="healthText">Checking API</span>
+        </span>
+        <a href="/docs" class="btn btn-primary" target="_blank" rel="noopener">OpenAPI Docs</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero with real 3D perspective stage driven by smooth scroll + pointer tilt -->
+    <section class="hero" data-scroll-section>
+      <div class="hero-copy">
+        <p class="eyebrow">Delhi NCR Dispatch Infrastructure · 50k orders / day</p>
+        <h1 class="display-title">
+          Built to keep every kitchen, rider, and doorstep <em>in quiet sync.</em>
+        </h1>
+        <p class="hero-lead">
+          A Spring Boot 3 &amp; Java 21 modular monolith backed by PostgreSQL transactions,
+          Redis GEO indexing, Redis Streams workers, HMAC-verified webhooks, and Server-Sent Events
+          — engineered so no order is ever double-assigned and no rider is ever overloaded.
+        </p>
+        <div class="hero-cta">
+          <a href="#workbench" class="btn btn-primary btn-lg">Open Live Workbench</a>
+          <a href="#dispatch" class="btn btn-ghost btn-lg">Explore Dispatch Flow</a>
+        </div>
+        <dl class="hero-metrics">
+          <div>
+            <dt>Offer Window</dt>
+            <dd>30<span>s</span></dd>
+          </div>
+          <div>
+            <dt>Heartbeat TTL</dt>
+            <dd>60<span>s</span></dd>
+          </div>
+          <div>
+            <dt>Double Assign</dt>
+            <dd>0<span> guaranteed</span></dd>
+          </div>
+          <div>
+            <dt>Ping Cadence</dt>
+            <dd>5<span>s GEO</span></dd>
+          </div>
+        </dl>
+      </div>
+
+      <div class="hero-stage-wrap" id="heroStageWrap">
+        <div class="stage-3d" id="heroStage">
+          <!-- Floating elevation shadow layer -->
+          <div class="stage-layer layer-shadow" aria-hidden="true"></div>
+
+          <!-- Base tactile street grid slab -->
+          <div class="stage-layer layer-map">
+            <div class="map-header">
+              <span class="mono-label">CONN. PLACE · 28.6139°N, 77.2090°E</span>
+              <span class="live-chip">REDIS GEO</span>
+            </div>
+            <svg class="city-grid" viewBox="0 0 420 280" role="img" aria-label="Stylized New Delhi dispatch route">
+              <defs>
+                <pattern id="minorGrid" width="28" height="28" patternUnits="userSpaceOnUse">
+                  <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#E5DEC9" stroke-width="0.9" />
+                </pattern>
+              </defs>
+              <rect width="420" height="280" fill="#FBF8F1" />
+              <rect width="420" height="280" fill="url(#minorGrid)" />
+              <!-- Major avenues -->
+              <path d="M 0 198 Q 140 165 250 120 T 420 68" fill="none" stroke="#DDD4C1" stroke-width="11" stroke-linecap="round" />
+              <path d="M 74 0 L 148 280" fill="none" stroke="#DDD4C1" stroke-width="8" />
+              <path d="M 290 0 L 236 280" fill="none" stroke="#DDD4C1" stroke-width="7" />
+              <circle cx="212" cy="138" r="34" fill="none" stroke="#CFC4AE" stroke-width="5" />
+              <!-- Active route curve -->
+              <path id="demoRoute" d="M 104 202 C 138 148, 180 132, 212 138 S 282 98, 326 78" fill="none" stroke="#C93822" stroke-width="3.5" stroke-dasharray="7 6" stroke-linecap="round" />
+              <!-- Restaurant pin -->
+              <g transform="translate(104, 202)">
+                <circle r="11" fill="#1D1916" />
+                <circle r="4" fill="#F6F2EA" />
+              </g>
+              <!-- Customer pin -->
+              <g transform="translate(326, 78)">
+                <circle r="11" fill="#216344" />
+                <circle r="4" fill="#F6F2EA" />
+              </g>
+              <!-- Animated rider puck -->
+              <g id="heroRiderPuck" transform="translate(198, 140)">
+                <circle r="15" fill="#C93822" opacity="0.2" class="rider-pulse" />
+                <circle r="8" fill="#C93822" stroke="#FFFDF9" stroke-width="2.5" />
+              </g>
+            </svg>
+            <div class="map-legend">
+              <span><i class="dot dot-dark"></i>Kitchen</span>
+              <span><i class="dot dot-tomato"></i>Rider</span>
+              <span><i class="dot dot-green"></i>Doorstep</span>
+            </div>
+          </div>
+
+          <!-- Floating 3D order ticket card -->
+          <div class="stage-layer layer-card card-order">
+            <div class="ticket-row">
+              <span class="mono-label">ORDER · READY</span>
+              <span class="badge badge-paid">PAYMENT VERIFIED</span>
+            </div>
+            <p class="ticket-title">Butter Chicken Bowl × 1</p>
+            <div class="ticket-meta">
+              <span>Server Total</span>
+              <strong>₹250.00</strong>
+            </div>
+          </div>
+
+          <!-- Floating 3D ETA badge -->
+          <div class="stage-layer layer-card card-eta">
+            <span class="mono-label">SSE STREAM</span>
+            <p class="eta-big" id="heroEta">11 min</p>
+            <span class="eta-sub">Haversine · live GPS</span>
+          </div>
+
+          <!-- Floating 3D lock badge -->
+          <div class="stage-layer layer-card card-lock">
+            <span class="mono-label">POSTGRES LOCK</span>
+            <p class="lock-line"><code>UNIQUE(order_id)</code> · capacity 1/2</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Scroll-linked 3D Order Lifecycle -->
+    <section class="section" id="lifecycle" data-scroll-section>
+      <div class="section-head">
+        <p class="eyebrow">State Machine · M2 &amp; M6</p>
+        <h2>Every transition is earned, verified, and audited.</h2>
+        <p class="section-sub">
+          Client-submitted totals are discarded at the door. Restaurants cannot accept an order
+          until an HMAC-SHA256 webhook verifies the exact raw payload and amount.
+        </p>
+      </div>
+
+      <div class="lifecycle-track">
+        <article class="step-card depth-card" data-depth="1">
+          <span class="step-index">01</span>
+          <h3>Placed</h3>
+          <p>Requires <code>Idempotency-Key</code>. Server fetches menu prices from PostgreSQL and stores a replay-safe response record.</p>
+          <span class="step-route">POST /api/orders</span>
+        </article>
+        <article class="step-card depth-card" data-depth="2">
+          <span class="step-index">02</span>
+          <h3>Payment Verified</h3>
+          <p>Raw bytes checked against <code>t.&lt;raw_body&gt;</code> with constant-time HMAC comparison, skew tolerance, and unique event ID.</p>
+          <span class="step-route">POST /api/payments/webhook</span>
+        </article>
+        <article class="step-card depth-card" data-depth="3">
+          <span class="step-index">03</span>
+          <h3>Accepted &amp; Ready</h3>
+          <p>Only paid orders move to <code>ACCEPTED</code>. Moving to <code>READY</code> publishes to Redis Streams after commit.</p>
+          <span class="step-route">POST /api/orders/{id}/status</span>
+        </article>
+        <article class="step-card depth-card" data-depth="4">
+          <span class="step-index">04</span>
+          <h3>Dispatched &amp; Delivered</h3>
+          <p>Nearest online rider receives a 30s offer. Atomic capacity reservation locks the order, streams SSE ETA updates, and releases capacity on drop-off.</p>
+          <span class="step-route">GET /api/orders/{id}/track</span>
+        </article>
+      </div>
+    </section>
+
+    <!-- Tactile 3D Dispatch Story -->
+    <section class="section section-tinted" id="dispatch" data-scroll-section>
+      <div class="split-layout">
+        <div class="split-copy">
+          <p class="eyebrow">Async Dispatch · M3 &amp; M4</p>
+          <h2>No HTTP thread ever waits on a rider search.</h2>
+          <p>
+            Every 5 seconds, riders ping coordinates straight into Redis GEO and a sorted last-seen
+            set—zero PostgreSQL write amplification on idle pings. When an order turns <code>READY</code>,
+            a background Redis Streams consumer pulls eligible riders, scores distance plus active
+            batching load and city surge ratio, and issues a single expiring 30-second offer.
+          </p>
+          <ul class="clean-list">
+            <li><strong>60-second heartbeat cutoff:</strong> silent riders automatically drop offline and leave the GEO index.</li>
+            <li><strong>Single pending offer index:</strong> PostgreSQL partial unique index prevents competing pending offers per order.</li>
+            <li><strong>Atomic acceptance chain:</strong> row lock on <code>orders</code> → conditional offer update → capacity reservation → <code>UNIQUE(order_id)</code> assignment insert.</li>
+            <li><strong>Automatic retry rotation:</strong> overdue offers expire every 2 seconds and move immediately to the next nearest rider.</li>
+          </ul>
+        </div>
+        <div class="split-visual">
+          <div class="stack-3d" id="dispatchStack">
+            <div class="stack-sheet sheet-back">
+              <div class="sheet-top">
+                <span class="mono-label">LAYER 03 · DATABASE GUARANTEE</span>
+              </div>
+              <pre class="code-sample">CHECK (active_orders &gt;= 0 AND active_orders &lt;= capacity)
+UNIQUE (order_id) ON delivery_assignments
+WHERE status = 'PENDING' UNIQUE (order_id)</pre>
+            </div>
+            <div class="stack-sheet sheet-mid">
+              <div class="sheet-top">
+                <span class="mono-label">LAYER 02 · REDIS STREAMS WORKER</span>
+                <span class="badge badge-amber">ASYNC</span>
+              </div>
+              <p class="sheet-body">Consumer group <code>dispatch-workers</code> pulls <code>tomato:dispatch:orders</code>, excludes stale riders &gt; 60s, and computes surge multiplier live.</p>
+            </div>
+            <div class="stack-sheet sheet-front">
+              <div class="sheet-top">
+                <span class="mono-label">LAYER 01 · ATOMIC OFFER ACCEPT</span>
+                <span class="badge badge-paid">HTTP 200 / 409 / 410</span>
+              </div>
+              <p class="sheet-body">100 concurrent accept calls for the same order yield exactly <strong>1 assignment</strong> and <strong>99 clean rejections</strong> — zero over-capacity riders.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Engineering Guarantees Grid -->
+    <section class="section" id="architecture" data-scroll-section>
+      <div class="section-head">
+        <p class="eyebrow">Architecture · M1, M5 &amp; M7</p>
+        <h2>Modular monolith today, cleanly bounded for tomorrow.</h2>
+      </div>
+      <div class="guarantees-grid">
+        <article class="g-card depth-card" data-depth="1">
+          <h3>Role-Based JWT Auth</h3>
+          <p>Four strict roles (<code>CUSTOMER</code>, <code>RESTAURANT</code>, <code>RIDER</code>, <code>ADMIN</code>), BCrypt hashing, ownership enforcement on every read/write, and uniform error JSON.</p>
+        </article>
+        <article class="g-card depth-card" data-depth="2">
+          <h3>SSE Live Tracking</h3>
+          <p>Redis Pub/Sub fan-out pushes rider latitude, longitude, status, and Haversine ETA to authorized order owners with clean disconnect handling and zero per-subscriber polling.</p>
+        </article>
+        <article class="g-card depth-card" data-depth="3">
+          <h3>Grounded AI Support</h3>
+          <p>OpenAI tool/function calling invokes <code>getOrderDetails</code>, <code>getRiderLocation</code>, <code>calculateOrderETA</code>, and <code>classifyDelayReason</code> — with deterministic DB fallback if unconfigured.</p>
+        </article>
+        <article class="g-card depth-card" data-depth="4">
+          <h3>Exact Evaluation Hooks</h3>
+          <p><code>POST /api/eval/actors</code> stays completely unregistered unless <code>EVAL_MODE=true</code>, provisioning real DB actors and signed JWTs with the exact evaluator contract.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Interactive Workbench wired to real backend APIs -->
+    <section class="section section-workbench" id="workbench" data-scroll-section>
+      <div class="section-head">
+        <p class="eyebrow">Interactive Console</p>
+        <h2>Talk directly to the running API.</h2>
+        <p class="section-sub">
+          Everything below calls the live backend endpoints on this origin—no mocked data, no fake timers.
+        </p>
+      </div>
+
+      <div class="workbench-shell depth-card" data-depth="1">
+        <div class="wb-tabs" role="tablist">
+          <button class="wb-tab is-active" data-tab="catalog" role="tab">Kitchens &amp; Menu</button>
+          <button class="wb-tab" data-tab="eval" role="tab">Eval Actors</button>
+          <button class="wb-tab" data-tab="track" role="tab">SSE Tracker</button>
+          <button class="wb-tab" data-tab="support" role="tab">AI Support</button>
+        </div>
+
+        <div class="wb-panel is-active" id="tab-catalog">
+          <div class="wb-toolbar">
+            <p class="wb-hint">Fetches live open restaurants via <code>GET /api/restaurants</code>.</p>
+            <button class="btn btn-primary btn-sm" id="loadRestaurantsBtn">Refresh Kitchens</button>
+          </div>
+          <div id="restaurantsList" class="catalog-grid">
+            <p class="empty-note">Click “Refresh Kitchens” to load restaurants from PostgreSQL.</p>
+          </div>
+        </div>
+
+        <div class="wb-panel" id="tab-eval">
+          <div class="wb-toolbar">
+            <p class="wb-hint">Provisions actors using <code>POST /api/eval/actors</code> (requires <code>EVAL_MODE=true</code>).</p>
+            <button class="btn btn-primary btn-sm" id="provisionEvalBtn">Provision 3 Riders · 1 Kitchen · 2 Customers</button>
+          </div>
+          <pre class="wb-output" id="evalOutput">// Response from POST /api/eval/actors will appear here</pre>
+        </div>
+
+        <div class="wb-panel" id="tab-track">
+          <div class="wb-form-row">
+            <input type="text" id="trackOrderId" placeholder="Order UUID" aria-label="Order UUID" />
+            <input type="password" id="trackToken" placeholder="Customer or Admin JWT" aria-label="JWT token" />
+            <button class="btn btn-primary btn-sm" id="connectSseBtn">Connect SSE</button>
+            <button class="btn btn-ghost btn-sm" id="disconnectSseBtn">Stop</button>
+          </div>
+          <pre class="wb-output" id="sseOutput">// Live SSE frames from GET /api/orders/{id}/track will stream here</pre>
+        </div>
+
+        <div class="wb-panel" id="tab-support">
+          <div class="wb-form-row">
+            <input type="text" id="supportOrderId" placeholder="Order UUID" aria-label="Order UUID" />
+            <input type="password" id="supportToken" placeholder="Customer or Admin JWT" aria-label="JWT token" />
+          </div>
+          <div class="wb-form-row">
+            <input type="text" id="supportQuestion" value="Where is my order and why is there any delay?" aria-label="Question" />
+            <button class="btn btn-primary btn-sm" id="askSupportBtn">Ask Support</button>
+          </div>
+          <pre class="wb-output" id="supportOutput">// Grounded response from POST /api/support/ask will appear here</pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span><strong>Tomato Live</strong> · Java 21 · Spring Boot 3.3 · PostgreSQL · Redis</span>
+      </div>
+      <div class="footer-links">
+        <a href="/api/health" target="_blank" rel="noopener">Health JSON</a>
+        <a href="/docs" target="_blank" rel="noopener">Swagger UI</a>
+        <a href="/v3/api-docs" target="_blank" rel="noopener">OpenAPI Spec</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/js/app.js" defer></script>
+</body>
+</html>

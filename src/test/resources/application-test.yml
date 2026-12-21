@@ -1,0 +1,48 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:tomato_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+    hikari:
+      maximum-pool-size: 32
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    open-in-view: false
+  flyway:
+    enabled: false
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration
+
+app:
+  redis:
+    enabled: false
+  eval:
+    mode: true
+  security:
+    jwt-secret: test_only_tomato_live_jwt_secret_key_for_unit_and_integration_tests_2026
+    jwt-expiration-ms: 3600000
+    frontend-origin: http://localhost:3000
+  payment:
+    webhook-secret: whsec_aiopen_r2_test
+    webhook-tolerance-seconds: 300
+  dispatch:
+    offer-ttl-seconds: 30
+    rider-offline-seconds: 60
+    search-radius-km: 20.0
+    max-candidates: 50
+    enable-worker: false
+    enable-scheduler: false
+    avg-speed-kmph: 24.0
+  ai:
+    api-key: ""
+  rate-limit:
+    enabled: false
+
+logging:
+  level:
+    com.tomato.live: INFO
+    org.hibernate.SQL: WARN

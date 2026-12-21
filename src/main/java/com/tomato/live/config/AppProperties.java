@@ -1,0 +1,68 @@
+package com.tomato.live.config;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration
+@EnableConfigurationProperties({
+        AppProperties.Security.class,
+        AppProperties.Payment.class,
+        AppProperties.Dispatch.class,
+        AppProperties.Eval.class,
+        AppProperties.Ai.class,
+        AppProperties.RateLimit.class
+})
+public class AppProperties {
+
+    @ConfigurationProperties(prefix = "app.security")
+    public record Security(
+            String jwtSecret,
+            long jwtExpirationMs,
+            String frontendOrigin
+    ) {}
+
+    @ConfigurationProperties(prefix = "app.payment")
+    public record Payment(
+            String webhookSecret,
+            long webhookToleranceSeconds
+    ) {}
+
+    @ConfigurationProperties(prefix = "app.dispatch")
+    public record Dispatch(
+            int offerTtlSeconds,
+            int riderOfflineSeconds,
+            double searchRadiusKm,
+            int maxCandidates,
+            String streamKey,
+            String consumerGroup,
+            double avgSpeedKmph,
+            boolean enableWorker,
+            boolean enableScheduler,
+            long workerPollIntervalMs,
+            long expiryCheckIntervalMs,
+            long offlineCheckIntervalMs
+    ) {}
+
+    @ConfigurationProperties(prefix = "app.eval")
+    public record Eval(
+            boolean mode
+    ) {}
+
+    @ConfigurationProperties(prefix = "app.ai")
+    public record Ai(
+            String apiKey,
+            String model,
+            String baseUrl,
+            int timeoutSeconds
+    ) {}
+
+    @ConfigurationProperties(prefix = "app.rate-limit")
+    public record RateLimit(
+            boolean enabled,
+            int authRequestsPerMinute,
+            int orderRequestsPerMinute,
+            int webhookRequestsPerMinute,
+            int supportRequestsPerMinute
+    ) {}
+}

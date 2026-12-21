@@ -1,0 +1,16 @@
+spring:
+  jpa:
+    show-sql: false
+
+app:
+  eval:
+    mode: ${EVAL_MODE:true}
+  security:
+    jwt-secret: ${JWT_SECRET:dev_only_tomato_live_jwt_secret_change_in_production_2026}
+  payment:
+    webhook-secret: ${PAYMENT_WEBHOOK_SECRET:whsec_aiopen_r2_test}
+
+logging:
+  level:
+    com.tomato.live: INFO
+    org.springframework.security: WARN
