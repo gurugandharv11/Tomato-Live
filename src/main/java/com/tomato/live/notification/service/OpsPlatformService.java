@@ -565,6 +565,7 @@ public class OpsPlatformService {
         result.put("redis", redisHealth);
         result.put("queue", queueHealth);
         result.put("worker", worker != null ? worker.getWorkerTelemetry() : Map.of("enabled", false));
+        result.put("dlq", checkRedisDlq());
         result.put("sse", Map.of("activeSubscribers", trackingSseService.activeSubscriberCount()));
         result.put("recentErrors", recentIssues);
         return result;
@@ -794,6 +795,20 @@ public class OpsPlatformService {
             );
         } catch (Exception ex) {
             return Map.of("status", "DEGRADED", "streamKey", dispatchProps.streamKey(), "streamLength", 0L);
+        }
+    }
+
+    private Map<String, Object> checkRedisDlq() {
+        StringRedisTemplate rt = redisTemplateProvider.getIfAvailable();
+        String dlqKey = dispatchProps.effectiveDlqKey();
+        if (rt == null) {
+            return Map.of("status", "DISABLED", "streamKey", dlqKey, "length", 0L);
+        }
+        try {
+            Long length = rt.opsForStream().size(dlqKey);
+            return Map.of("status", "UP", "streamKey", dlqKey, "length", length != null ? length : 0L);
+        } catch (Exception ex) {
+            return Map.of("status", "UP", "streamKey", dlqKey, "length", 0L);
         }
     }
 

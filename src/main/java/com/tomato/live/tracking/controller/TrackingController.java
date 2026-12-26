@@ -10,6 +10,7 @@ import com.tomato.live.tracking.service.EtaService;
 import com.tomato.live.tracking.service.TrackingSseService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -38,8 +39,13 @@ public class TrackingController {
     }
 
     @GetMapping(value = "/{id}/track", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    @Operation(summary = "Subscribe to live rider location, order status, and ETA updates via SSE")
-    public SseEmitter trackOrder(@PathVariable UUID id, @AuthenticationPrincipal UserPrincipal principal) {
+    @Operation(summary = "Subscribe to live rider location, order status, and ETA updates via SSE (supports Last-Event-ID)")
+    public SseEmitter trackOrder(
+            @PathVariable UUID id,
+            @RequestHeader(value = "Last-Event-ID", required = false) String lastEventId,
+            @AuthenticationPrincipal UserPrincipal principal,
+            HttpServletResponse response
+    ) {
         Order order = orderRepository.findById(id)
                 .orElseThrow(() -> ApiException.notFound("ORDER_NOT_FOUND", "Order not found"));
 
@@ -52,7 +58,11 @@ public class TrackingController {
             orderService.enforceReadAuthorization(order, principal);
         }
 
+        // Prevent reverse proxies (Render, Nginx, Cloudflare) from buffering SSE frames
+        response.setHeader("Cache-Control", "no-cache");
+        response.setHeader("X-Accel-Buffering", "no");
+
         TrackingEvent initialSnapshot = etaService.buildSnapshot(order);
-        return sseService.subscribe(id, initialSnapshot);
+        return sseService.subscribe(id, initialSnapshot, lastEventId);
     }
 }

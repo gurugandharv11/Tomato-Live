@@ -145,10 +145,16 @@ public class DispatchService {
             if (rider.remainingCapacity() <= 0) {
                 continue;
             }
+            // Avoid dogpiling offers onto riders already saturated with active pending offers
+            long pendingOffers = offerRepository.countByRiderIdAndStatusAndExpiresAtAfter(
+                    rider.getId(), OfferStatus.PENDING, now);
+            if (rider.remainingCapacity() - pendingOffers <= 0) {
+                continue;
+            }
 
             // Bonus feature: 2-order batching awareness — slight score preference if nearby
             // while still strictly prioritizing distance
-            double batchingPenalty = rider.getActiveOrders() > 0 ? 0.35 : 0.0;
+            double batchingPenalty = (rider.getActiveOrders() + pendingOffers) * 0.35;
             double score = nearby.distanceKm() + batchingPenalty;
             if (best == null || score < best.score()) {
                 best = new ScoredCandidate(rider, nearby.distanceKm(), score, surgeMultiplier);

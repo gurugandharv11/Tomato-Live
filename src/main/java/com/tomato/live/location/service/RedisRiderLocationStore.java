@@ -42,14 +42,29 @@ public class RedisRiderLocationStore implements RiderLocationStore {
     @Override
     public void updateLocation(UUID riderId, double lat, double lng, Instant timestamp) {
         String member = riderId.toString();
+        String posKey = POS_PREFIX + member;
+        long incomingMillis = timestamp.toEpochMilli();
+
+        // Out-of-order GPS ping protection: ignore older packets than last recorded timestamp
+        Object existingTs = redisTemplate.opsForHash().get(posKey, "ts");
+        if (existingTs != null) {
+            try {
+                if (incomingMillis < Long.parseLong(String.valueOf(existingTs))) {
+                    log.debug("Dropped out-of-order GPS ping for rider {} ({} < {})", riderId, incomingMillis, existingTs);
+                    return;
+                }
+            } catch (NumberFormatException ignored) {
+                // Overwrite corrupted timestamp cleanly
+            }
+        }
+
         // Redis GEO uses (longitude, latitude) order
         redisTemplate.opsForGeo().add(GEO_KEY, new Point(lng, lat), member);
-        redisTemplate.opsForZSet().add(LAST_SEEN_KEY, member, timestamp.toEpochMilli());
-        String posKey = POS_PREFIX + member;
+        redisTemplate.opsForZSet().add(LAST_SEEN_KEY, member, incomingMillis);
         Map<String, String> hash = new HashMap<>(4);
         hash.put("lat", Double.toString(lat));
         hash.put("lng", Double.toString(lng));
-        hash.put("ts", Long.toString(timestamp.toEpochMilli()));
+        hash.put("ts", Long.toString(incomingMillis));
         redisTemplate.opsForHash().putAll(posKey, hash);
         redisTemplate.expire(posKey, Duration.ofMinutes(15));
     }

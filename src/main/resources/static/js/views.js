@@ -810,19 +810,23 @@ window.TomatoViews = (() => {
           <div class="table-wrap">
             ${(!data.offers || data.offers.length === 0) ? '<p class="empty-compact">No delivery offers recorded yet.</p>' : `
               <table>
-                <thead><tr><th>Offer</th><th>Order</th><th>Rider</th><th>Status</th><th>Distance</th><th>Surge</th><th>Reason</th><th>Offered</th></tr></thead>
+                <thead><tr><th>Offer</th><th>Order</th><th>Rider</th><th>Status</th><th>TTL Left</th><th>Distance</th><th>Surge</th><th>Reason</th><th>Offered</th></tr></thead>
                 <tbody>
-                  ${data.offers.map((o) => `
+                  ${data.offers.map((o) => {
+                    const ttlSec = o.status === 'PENDING' && o.expiresAt ? Math.max(0, Math.round((new Date(o.expiresAt).getTime() - Date.now()) / 1000)) : null;
+                    return `
                     <tr class="clickable" data-open-order="${esc(o.orderId)}">
                       <td class="mono">${esc(shortId(o.id))}</td>
                       <td class="mono">${esc(shortId(o.orderId))}</td>
                       <td class="mono">${esc(shortId(o.riderId))}</td>
                       <td><span class="badge ${badgeClassForStatus(o.status)}">${esc(o.status)}</span></td>
+                      <td class="mono" ${ttlSec != null ? `data-expires-at="${esc(o.expiresAt)}"` : ''}>${ttlSec != null ? `${ttlSec}s` : '—'}</td>
                       <td class="mono">${o.distanceKm != null ? `${o.distanceKm} km` : '—'}</td>
                       <td class="mono">${o.surgeScore != null ? `${o.surgeScore}x` : '—'}</td>
                       <td>${esc(o.reason)}</td>
                       <td class="mono-dim">${esc(fmtTime(o.offeredAt))}</td>
-                    </tr>`).join('')}
+                    </tr>`;
+                  }).join('')}
                 </tbody>
               </table>`}
           </div>

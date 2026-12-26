@@ -1,0 +1,51 @@
+{
+  "title": "Tomato Live — Delivery Operations",
+  "uid": "tomato-live-ops",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Dispatch Worker Processed",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+      "targets": [{ "expr": "tomato_dispatch_worker_processed_total", "legendFormat": "processed" }]
+    },
+    {
+      "id": 2,
+      "title": "Dispatch DLQ Messages",
+      "type": "stat",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+      "targets": [{ "expr": "tomato_dispatch_worker_dlq_total", "legendFormat": "dlq" }]
+    },
+    {
+      "id": 3,
+      "title": "Active SSE Subscribers",
+      "type": "stat",
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
+      "targets": [{ "expr": "tomato_sse_active_subscribers", "legendFormat": "sse" }]
+    },
+    {
+      "id": 4,
+      "title": "Recovered Pending Messages",
+      "type": "stat",
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
+      "targets": [{ "expr": "tomato_dispatch_worker_recovered_total", "legendFormat": "recovered" }]
+    },
+    {
+      "id": 5,
+      "title": "HTTP Request Rate",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 7 },
+      "targets": [{ "expr": "sum(rate(http_server_requests_seconds_count[1m])) by (uri, status)", "legendFormat": "{{uri}} ({{status}})" }]
+    },
+    {
+      "id": 6,
+      "title": "HikariCP Active DB Connections",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 7 },
+      "targets": [{ "expr": "hikaricp_connections_active", "legendFormat": "active" }, { "expr": "hikaricp_connections_pending", "legendFormat": "pending" }]
+    }
+  ]
+}

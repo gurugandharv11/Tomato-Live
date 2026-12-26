@@ -20,7 +20,8 @@ Designed to handle ~50,000 orders/day in a single city with strict concurrency c
 | **M7** | AI support with OpenAI tool calling + DB fallback | Implemented | `POST /api/support/ask`, `SupportToolsService`, `AiSupportService` |
 | **Eval** | Automated evaluation hooks (`EVAL_MODE=true` only) | Implemented | `POST /api/eval/actors` |
 | **Bonus** | 2-order batching awareness, surge scoring, rate limiting, ops dashboard | Implemented | `RateLimitFilter`, `GET /api/ops/dashboard`, `GET /api/ops/metrics` |
-| **UI** | Smooth-scroll 3D editorial interface & live API console | Implemented | `/` (`index.html`), Swagger UI at `/docs` |
+| **UI** | Apple-font delivery operations console (zero emojis) & live API playground | Implemented | `/` (`index.html`), Swagger UI at `/docs` |
+| **Observability** | Prometheus metrics, Grafana dashboard, Redis DLQ & worker telemetry | Implemented | `/actuator/prometheus`, `/api/ops/system-health`, `monitoring/` |
 
 ---
 
@@ -80,9 +81,10 @@ See [`.env.example`](.env.example). Never commit real secrets.
 | `DATABASE_URL` | PostgreSQL JDBC URL | `jdbc:postgresql://localhost:5432/tomato_live` |
 | `DATABASE_USERNAME` | PostgreSQL username | `postgres` |
 | `DATABASE_PASSWORD` | PostgreSQL password | `change_me` |
-| `REDIS_HOST` | Redis hostname | `localhost` |
+| `REDIS_HOST` | Redis hostname (or pass Render `REDIS_URL`) | `localhost` |
 | `REDIS_PORT` | Redis port | `6379` |
 | `REDIS_PASSWORD` | Redis password (optional) | *(empty)* |
+| `REDIS_URL` | Optional full `redis://` / `rediss://` URL (auto-normalized by `RenderEnvNormalizer`) | *(empty)* |
 | `JWT_SECRET` | Minimum 32-char HMAC secret for JWT signing | dev placeholder |
 | `PAYMENT_WEBHOOK_SECRET` | HMAC-SHA256 webhook secret | `whsec_aiopen_r2_test` |
 | `EVAL_MODE` | Enables `POST /api/eval/actors` | `true` (set `false` in prod!) |
@@ -151,7 +153,7 @@ mvn -B test
 
 ### Verified Test Results (Local Run)
 
-`mvn -B clean test` -> **`BUILD SUCCESS`** (`Tests run: 7, Failures: 0, Errors: 0, Skipped: 0`, Java 25.0.2, Spring Boot 3.5.16):
+`mvn -B test` -> **`BUILD SUCCESS`** (`Tests run: 12, Failures: 0, Errors: 0, Skipped: 0`, Java 25.0.2, Spring Boot 3.5.16):
 - `TomatoLiveIntegrationTest` (**3/3 passed**):
   - `authAndRbacFlow`: register, valid login, invalid login (`401 INVALID_CREDENTIALS`), unauthorized access (`401`), customer blocked from admin ops (`403`).
   - `orderIdempotencyPaymentWebhookAndStateMachine`: exact `POST /api/eval/actors` contract, server-calculated total overriding spoofed `1.00 -> 250.00`, duplicate `Idempotency-Key` replay returning original order, cross-customer `403`, payment gate blocking `ACCEPTED`, invalid HMAC (`401`), stale timestamp (`401`), amount mismatch (`400`), valid webhook (`200`), replay rejection (`409`), illegal `PLACED -> READY` transition (`409`), `PLACED -> ACCEPTED -> READY` publishing dispatch event.
@@ -161,6 +163,9 @@ mvn -B test
   - `parallelWorkersCreateSinglePendingOffer`: 50 simultaneous workers dispatching the same order -> **1 pending offer**.
   - `riderCapacityNeverExceeded`: 20 simultaneous offers on capacity-2 rider -> **2 assigned, active_orders == 2**.
   - `stressHundredRidersThreeHundredOrders`: 100 riders x 300 orders -> **0 duplicate assignments, 0 capacity violations**.
+- `OpsPlatformApiTest` (**1/1 passed**): ops dashboard, map, riders, dispatch, order timeline, system health, and assistant endpoints.
+- `ReliabilityFeaturesTest` (**2/2 passed**): out-of-order GPS ping drop in `RedisRiderLocationStore` and SSE active subscriber gauge + `Last-Event-ID` replay in `TrackingSseService`.
+- `RenderEnvNormalizerTest` (**2/2 passed**): auto-normalization of Render `postgres://`/`postgresql://` and `redis://`/`rediss://` URLs.
 
 > **Note:** `mvn -B test` runs the H2 PostgreSQL-mode test profile with `src/test/java/com/tomato/live/TestRedisAdapters.java` so every SQL lock, atomic conditional UPDATE, CHECK constraint, and UNIQUE constraint executes locally without requiring Docker. Production code keeps pure PostgreSQL + Flyway + Redis implementations with zero test leakage.
 
@@ -171,11 +176,45 @@ mvn -B test
 
 ## Load Simulator
 
-Drive real HTTP APIs (100 moving riders, 200 orders, 5s GPS pings, signed webhooks, offer timeouts & acceptances):
+Drive real HTTP APIs (100 moving riders, 300 orders, 5s GPS pings, signed webhooks, offer timeouts & acceptances):
 
 ```bash
-BASE_URL=http://localhost:8080 WEBHOOK_SECRET=whsec_aiopen_r2_test node scripts/simulate-dispatch.js
+BASE_URL=http://localhost:8080 WEBHOOK_SECRET=whsec_aiopen_r2_test RIDERS=100 ORDERS=300 node scripts/simulate-dispatch.js
 ```
+
+### Measured Local Docker Results (`100 riders x 300 orders`, capacity 2, 30s offer window)
+
+| Metric | Before Pending-Offer Spread Fix | After Pending-Offer Spread Fix |
+|---|---|---|
+| Orders Created / Marked `READY` | 159 / 159 *(single-IP 429 rate limit hit)* | **300 / 300** *(0 rate-limited, 0 failed)* |
+| Total HTTP Requests / Throughput | — | **3,804 (97.8 req/s)** in 38.9 s |
+| Successful Assignments | 15 | **97** |
+| Rejected / Contended Accepts | 125 | **0** |
+| Offers Left to Timeout (~10% sim) | 15 | 8 |
+| Duplicate Assignment Violations | **0** | **0** |
+| Rider Capacity Violations | **0** | **0** |
+| Latency `p50 / p95 / p99` (ms) | 95.4 / 195.0 / 246.2 | 110.8 / 436.7 / 718.6 |
+| Redis Stream Pending (`XPENDING`) / DLQ | 0 / 0 | **0 / 0** |
+
+*Note:* The 30-second simulator window naturally leaves orders queued when total rider capacity + active pending offers are saturated; the safety-net scheduler (`DispatchMaintenanceScheduler.retryUnassignedReadyOrders`) retries unassigned `READY` orders every 10 seconds.
+
+---
+
+## Observability & Monitoring
+
+- **Prometheus scrape endpoint:** `GET /actuator/prometheus` (JWT-authenticated; exposes `tomato_dispatch_worker_processed_total`, `tomato_dispatch_worker_errors_total`, `tomato_dispatch_worker_dlq_total`, `tomato_dispatch_worker_recovered_total`, `tomato_sse_active_subscribers`, `tomato_payment_webhook_success_total`, `tomato_payment_webhook_failures_total`, plus JVM/HTTP/HikariCP metrics).
+- **Config files:** [`monitoring/prometheus.yml`](monitoring/prometheus.yml) and [`monitoring/grafana-dashboard.json`](monitoring/grafana-dashboard.json).
+- **Ops Health:** `GET /api/ops/system-health` includes PostgreSQL latency, Redis latency, dispatch stream length, DLQ status (`tomato:dispatch:dlq`), and worker telemetry (`running`, `groupReady`, `processedCount`, `recoveredCount`, `dlqCount`, `errorCount`).
+
+---
+
+## Reliability Highlights
+
+- **Redis Streams dispatch worker:** consumer groups (`dispatch-workers`), `XPENDING`/`XCLAIM` stale message recovery, exponential backoff retries (up to 60s), Dead-Letter Queue (`tomato:dispatch:dlq`), graceful `@PreDestroy` shutdown, and orphan `READY` order safety-net re-dispatch.
+- **Pending-offer saturation control:** `DispatchService` counts unexpired `PENDING` offers per rider (`max-candidates: 100`) so bursts spread across nearby available riders instead of dogpiling the closest few.
+- **GPS ordering safety:** `RedisRiderLocationStore` drops out-of-order pings older than the last stored `ts`.
+- **Resilient SSE:** monotonic event IDs (`id:`), bounded per-order replay buffer supporting `Last-Event-ID`, 15s `heartbeat` events, `Cache-Control: no-cache`, and `X-Accel-Buffering: no` proxy headers.
+- **Distributed rate limiting:** `RateLimitFilter` uses atomic Redis `INCR` + `EXPIRE` under `tomato:ratelimit:*` with automatic local fallback when Redis is unavailable.
 
 ---
 
@@ -199,6 +238,8 @@ BASE_URL=http://localhost:8080 WEBHOOK_SECRET=whsec_aiopen_r2_test node scripts/
 
 ## Known Limitations
 
-- `RateLimitFilter` uses in-memory per-JVM buckets; for multi-instance horizontal scaling, move rate-limit counters to Redis Lua scripts.
 - ETA calculations use Haversine distance with a configurable average city speed (`24 km/h`) rather than live turn-by-turn traffic routing.
-- Real Docker/Render deployment and GitHub remote push require user credentials and hosting authorization.
+- Refresh token rotation is not yet implemented; JWT access tokens use configurable expiration (`JWT_EXPIRATION_MS`, default 24h).
+- `PostgresTestcontainersIT` is named `*IT.java` so it is not executed by default `mvn -B test`; run explicitly with `mvn -B test -Dtest=PostgresTestcontainersIT` when Docker is available.
+- Live AI tool calling uses OpenAI when `OPENAI_API_KEY` is configured and otherwise returns deterministic facts directly from PostgreSQL and Redis.
+- Render deployment requires valid environment variables (`DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`, `REDIS_URL` or `REDIS_HOST`/`REDIS_PORT`/`REDIS_PASSWORD`, `JWT_SECRET`, `PAYMENT_WEBHOOK_SECRET`, `FRONTEND_ORIGIN`) and pushing the latest commit to `main`.

@@ -7,30 +7,38 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Lightweight fixed-window per-IP rate limiter for sensitive API routes.
+ * Distributed Redis-backed fixed-window per-IP rate limiter for sensitive API routes,
+ * with automatic local fallback when Redis is unavailable or disabled in tests.
  */
 @Component
 public class RateLimitFilter extends OncePerRequestFilter {
 
     private final AppProperties.RateLimit props;
     private final ObjectMapper objectMapper;
-    private final Map<String, WindowCounter> buckets = new ConcurrentHashMap<>();
+    private final ObjectProvider<StringRedisTemplate> redisTemplateProvider;
+    private final Map<String, WindowCounter> localBuckets = new ConcurrentHashMap<>();
 
-    public RateLimitFilter(AppProperties.RateLimit props, ObjectMapper objectMapper) {
+    public RateLimitFilter(AppProperties.RateLimit props,
+                           ObjectMapper objectMapper,
+                           ObjectProvider<StringRedisTemplate> redisTemplateProvider) {
         this.props = props;
         this.objectMapper = objectMapper;
+        this.redisTemplateProvider = redisTemplateProvider;
     }
 
     @Override
@@ -50,16 +58,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
 
         long minuteBucket = Instant.now().getEpochSecond() / 60;
-        String key = resolveGroup(path) + ":" + clientIp(request) + ":" + minuteBucket;
+        String key = "tomato:ratelimit:" + resolveGroup(path) + ":" + clientIp(request) + ":" + minuteBucket;
+        long current = incrementCounter(key, minuteBucket);
 
-        // Occasional cleanup to prevent unbounded growth
-        if (buckets.size() > 10_000) {
-            long minValid = minuteBucket - 2;
-            buckets.entrySet().removeIf(e -> e.getValue().minuteBucket < minValid);
-        }
-
-        WindowCounter counter = buckets.computeIfAbsent(key, k -> new WindowCounter(minuteBucket));
-        int current = counter.count.incrementAndGet();
         response.setHeader("X-RateLimit-Limit", String.valueOf(limit));
         response.setHeader("X-RateLimit-Remaining", String.valueOf(Math.max(0, limit - current)));
 
@@ -72,6 +73,26 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    private long incrementCounter(String key, long minuteBucket) {
+        StringRedisTemplate redis = redisTemplateProvider.getIfAvailable();
+        if (redis != null) {
+            try {
+                Long val = redis.opsForValue().increment(key);
+                if (val != null && val == 1L) {
+                    redis.expire(key, Duration.ofSeconds(120));
+                }
+                if (val != null) return val;
+            } catch (Exception ignored) {
+                // Fall back to local counter so transient Redis hiccups don't fail legitimate traffic
+            }
+        }
+        if (localBuckets.size() > 10_000) {
+            long minValid = minuteBucket - 2;
+            localBuckets.entrySet().removeIf(e -> e.getValue().minuteBucket < minValid);
+        }
+        return localBuckets.computeIfAbsent(key, k -> new WindowCounter(minuteBucket)).count.incrementAndGet();
     }
 
     private int resolveLimit(String path) {

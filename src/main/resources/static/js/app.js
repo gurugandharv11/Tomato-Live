@@ -465,6 +465,15 @@ window.TomatoApp = (() => {
       }
     }, 10000);
 
+    // Live ticking offer countdowns (derived from real server expiresAt timestamps)
+    setInterval(() => {
+      document.querySelectorAll('[data-expires-at]').forEach((el) => {
+        const exp = new Date(el.dataset.expiresAt).getTime();
+        const rem = Math.max(0, Math.round((exp - Date.now()) / 1000));
+        el.textContent = rem > 0 ? `${rem}s` : 'EXPIRED';
+      });
+    }, 1000);
+
     renderActiveRoute();
   }
 

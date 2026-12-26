@@ -12,6 +12,8 @@ import com.tomato.live.payment.entity.Payment;
 import com.tomato.live.payment.entity.PaymentWebhookEvent;
 import com.tomato.live.payment.repository.PaymentRepository;
 import com.tomato.live.payment.repository.PaymentWebhookEventRepository;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -39,21 +41,39 @@ public class PaymentWebhookService {
     private final PaymentWebhookEventRepository webhookEventRepository;
     private final PaymentRepository paymentRepository;
     private final OrderRepository orderRepository;
+    private final Counter webhookSuccessCounter;
+    private final Counter webhookFailureCounter;
 
     public PaymentWebhookService(AppProperties.Payment paymentProps,
                                  ObjectMapper objectMapper,
                                  PaymentWebhookEventRepository webhookEventRepository,
                                  PaymentRepository paymentRepository,
-                                 OrderRepository orderRepository) {
+                                 OrderRepository orderRepository,
+                                 MeterRegistry meterRegistry) {
         this.paymentProps = paymentProps;
         this.objectMapper = objectMapper;
         this.webhookEventRepository = webhookEventRepository;
         this.paymentRepository = paymentRepository;
         this.orderRepository = orderRepository;
+        this.webhookSuccessCounter = Counter.builder("tomato.payment.webhook.success")
+                .description("Verified payment webhooks processed").register(meterRegistry);
+        this.webhookFailureCounter = Counter.builder("tomato.payment.webhook.failures")
+                .description("Rejected or failed payment webhooks").register(meterRegistry);
     }
 
     @Transactional
     public Map<String, Object> processWebhook(String rawBody, String signatureHeader) {
+        try {
+            Map<String, Object> result = processWebhookInternal(rawBody, signatureHeader);
+            webhookSuccessCounter.increment();
+            return result;
+        } catch (RuntimeException ex) {
+            webhookFailureCounter.increment();
+            throw ex;
+        }
+    }
+
+    private Map<String, Object> processWebhookInternal(String rawBody, String signatureHeader) {
         if (rawBody == null || rawBody.isBlank()) {
             throw ApiException.badRequest("EMPTY_BODY", "Webhook body cannot be empty");
         }

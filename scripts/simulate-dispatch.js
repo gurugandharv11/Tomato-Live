@@ -28,6 +28,8 @@ const NUM_CUSTOMERS = 25;
 const metrics = {
   ordersCreated: 0,
   ordersReady: 0,
+  ordersRateLimited: 0,
+  ordersFailed: 0,
   offersAccepted: 0,
   offersRejected: 0,
   offersExpiredSimulated: 0,
@@ -74,7 +76,7 @@ function percentile(arr, p) {
 }
 
 async function run() {
-  console.log(`\n🍅 Tomato Live Simulator starting against ${BASE_URL}`);
+  console.log(`\nTomato Live Simulator starting against ${BASE_URL}`);
   console.log(`   Riders: ${NUM_RIDERS} (capacity ${RIDER_CAPACITY}) | Orders: ${NUM_ORDERS} | Restaurants: ${NUM_RESTAURANTS}\n`);
 
   const health = await api('/api/health');
@@ -126,6 +128,7 @@ async function run() {
     );
   }, 5000);
 
+  const runStartedAt = performance.now();
   // 3. Create orders -> signed payment webhook -> ACCEPTED -> READY
   console.log(`Creating ${NUM_ORDERS} orders and triggering async dispatch...`);
   const orderBatchSize = 20;
@@ -135,18 +138,26 @@ async function run() {
       slice.map(async (idx) => {
         const rest = restaurants[idx % restaurants.length];
         const cust = customers[idx % customers.length];
+        const simIp = `10.20.0.${(idx % NUM_CUSTOMERS) + 1}`;
         const itemId = menus[rest.id];
 
         const orderRes = await api('/api/orders', {
           method: 'POST',
           token: cust.token,
-          headers: { 'Idempotency-Key': `sim-${Date.now()}-${idx}` },
+          headers: { 'Idempotency-Key': `sim-${Date.now()}-${idx}`, 'X-Forwarded-For': simIp },
           body: {
             restaurantId: rest.id,
             items: [{ menuItemId: itemId, quantity: 1 }],
           },
         });
-        if (orderRes.status !== 201) return;
+        if (orderRes.status === 429) {
+          metrics.ordersRateLimited++;
+          return;
+        }
+        if (orderRes.status !== 201) {
+          metrics.ordersFailed++;
+          return;
+        }
         metrics.ordersCreated++;
         const orderId = orderRes.json.id;
         const total = Number(orderRes.json.total);
@@ -159,7 +170,7 @@ async function run() {
         });
         await api('/api/payments/webhook', {
           method: 'POST',
-          headers: { 'X-Signature': signWebhook(rawWh, ts) },
+          headers: { 'X-Signature': signWebhook(rawWh, ts), 'X-Forwarded-For': simIp },
           body: rawWh,
         });
 
@@ -219,8 +230,13 @@ async function run() {
   running = false;
   clearInterval(moveTimer);
 
+  const elapsedSec = ((performance.now() - runStartedAt) / 1000).toFixed(1);
   console.log('\n================ SIMULATION REPORT ================');
+  console.log(`Duration (s):                     ${elapsedSec}`);
+  console.log(`Total HTTP Requests:              ${metrics.latenciesMs.length} (${(metrics.latenciesMs.length / Math.max(0.1, Number(elapsedSec))).toFixed(1)} req/s)`);
   console.log(`Orders Created:                   ${metrics.ordersCreated}`);
+  console.log(`Orders Rate Limited (429):        ${metrics.ordersRateLimited}`);
+  console.log(`Orders Failed (non-201/429):      ${metrics.ordersFailed}`);
   console.log(`Orders Marked READY:              ${metrics.ordersReady}`);
   console.log(`Successful Assignments:           ${metrics.offersAccepted}`);
   console.log(`Rejected/Contended Accepts:       ${metrics.offersRejected}`);

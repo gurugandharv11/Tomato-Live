@@ -45,10 +45,13 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health,info,metrics,prometheus
   endpoint:
     health:
       show-details: when_authorized
+  metrics:
+    tags:
+      application: tomato-live
 
 springdoc:
   api-docs:
@@ -71,9 +74,12 @@ app:
     offer-ttl-seconds: 30
     rider-offline-seconds: 60
     search-radius-km: 15.0
-    max-candidates: 25
+    max-candidates: 100
     stream-key: tomato:dispatch:orders
+    dlq-stream-key: tomato:dispatch:dlq
     consumer-group: dispatch-workers
+    max-delivery-attempts: 5
+    pending-claim-idle-seconds: 15
     avg-speed-kmph: 24.0
     enable-worker: true
     enable-scheduler: true

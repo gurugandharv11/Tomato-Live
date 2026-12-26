@@ -35,14 +35,27 @@ public class AppProperties {
             double searchRadiusKm,
             int maxCandidates,
             String streamKey,
+            String dlqStreamKey,
             String consumerGroup,
+            int maxDeliveryAttempts,
+            int pendingClaimIdleSeconds,
             double avgSpeedKmph,
             boolean enableWorker,
             boolean enableScheduler,
             long workerPollIntervalMs,
             long expiryCheckIntervalMs,
             long offlineCheckIntervalMs
-    ) {}
+    ) {
+        public String effectiveDlqKey() {
+            return (dlqStreamKey == null || dlqStreamKey.isBlank()) ? streamKey + ":dlq" : dlqStreamKey;
+        }
+        public int effectiveMaxAttempts() {
+            return maxDeliveryAttempts > 0 ? maxDeliveryAttempts : 5;
+        }
+        public int effectivePendingIdleSeconds() {
+            return pendingClaimIdleSeconds > 0 ? pendingClaimIdleSeconds : 15;
+        }
+    }
 
     @ConfigurationProperties(prefix = "app.eval")
     public record Eval(

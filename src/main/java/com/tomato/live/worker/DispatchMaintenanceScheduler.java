@@ -3,6 +3,9 @@ package com.tomato.live.worker;
 import com.tomato.live.config.AppProperties;
 import com.tomato.live.dispatch.service.DispatchService;
 import com.tomato.live.location.service.RiderLocationStore;
+import com.tomato.live.order.entity.Order;
+import com.tomato.live.order.entity.OrderStatus;
+import com.tomato.live.order.repository.OrderRepository;
 import com.tomato.live.rider.repository.RiderRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,15 +33,18 @@ public class DispatchMaintenanceScheduler {
     private final DispatchService dispatchService;
     private final RiderLocationStore locationStore;
     private final RiderRepository riderRepository;
+    private final OrderRepository orderRepository;
     private final AppProperties.Dispatch dispatchProps;
 
     public DispatchMaintenanceScheduler(DispatchService dispatchService,
                                         RiderLocationStore locationStore,
                                         RiderRepository riderRepository,
+                                        OrderRepository orderRepository,
                                         AppProperties.Dispatch dispatchProps) {
         this.dispatchService = dispatchService;
         this.locationStore = locationStore;
         this.riderRepository = riderRepository;
+        this.orderRepository = orderRepository;
         this.dispatchProps = dispatchProps;
     }
 
@@ -47,6 +53,24 @@ public class DispatchMaintenanceScheduler {
         int expired = dispatchService.expireOverdueOffers();
         if (expired > 0) {
             log.info("Scheduler expired and retried {} overdue delivery offer(s)", expired);
+        }
+    }
+
+    /**
+     * Outbox/safety-net recovery: retries unassigned READY orders whose Redis publish
+     * may have dropped or that previously found no eligible online rider.
+     */
+    @Scheduled(fixedDelayString = "${app.dispatch.orphan-retry-interval-ms:10000}")
+    public void retryUnassignedReadyOrders() {
+        List<Order> readyUnassigned = orderRepository.findByStatusInOrderByCreatedAtDesc(List.of(OrderStatus.READY));
+        for (Order order : readyUnassigned) {
+            if (order.getAssignedRiderId() == null) {
+                try {
+                    dispatchService.dispatchOrder(order.getId());
+                } catch (Exception ex) {
+                    log.debug("Safety-net dispatch retry skipped for {}: {}", order.getId(), ex.getMessage());
+                }
+            }
         }
     }
 
