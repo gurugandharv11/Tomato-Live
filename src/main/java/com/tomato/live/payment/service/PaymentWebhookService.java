@@ -18,7 +18,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -41,6 +42,7 @@ public class PaymentWebhookService {
     private final PaymentWebhookEventRepository webhookEventRepository;
     private final PaymentRepository paymentRepository;
     private final OrderRepository orderRepository;
+    private final TransactionTemplate txTemplate;
     private final Counter webhookSuccessCounter;
     private final Counter webhookFailureCounter;
 
@@ -49,22 +51,65 @@ public class PaymentWebhookService {
                                  PaymentWebhookEventRepository webhookEventRepository,
                                  PaymentRepository paymentRepository,
                                  OrderRepository orderRepository,
+                                 PlatformTransactionManager transactionManager,
                                  MeterRegistry meterRegistry) {
         this.paymentProps = paymentProps;
         this.objectMapper = objectMapper;
         this.webhookEventRepository = webhookEventRepository;
         this.paymentRepository = paymentRepository;
         this.orderRepository = orderRepository;
+        this.txTemplate = new TransactionTemplate(transactionManager);
         this.webhookSuccessCounter = Counter.builder("tomato.payment.webhook.success")
                 .description("Verified payment webhooks processed").register(meterRegistry);
         this.webhookFailureCounter = Counter.builder("tomato.payment.webhook.failures")
                 .description("Rejected or failed payment webhooks").register(meterRegistry);
     }
 
-    @Transactional
+    /**
+     * Non-transactional outer boundary verifies HMAC/timestamp/JSON BEFORE acquiring DB connections,
+     * and handles concurrent UNIQUE(event_id) violations cleanly outside the aborted PostgreSQL TX.
+     */
     public Map<String, Object> processWebhook(String rawBody, String signatureHeader) {
         try {
-            Map<String, Object> result = processWebhookInternal(rawBody, signatureHeader);
+            if (rawBody == null || rawBody.isBlank()) {
+                throw ApiException.badRequest("EMPTY_BODY", "Webhook body cannot be empty");
+            }
+            if (signatureHeader == null || signatureHeader.isBlank()) {
+                throw ApiException.unauthorized("MISSING_SIGNATURE", "Missing X-Signature header");
+            }
+
+            ParsedSignature parsed = parseSignatureHeader(signatureHeader);
+            verifyTimestamp(parsed.timestampSeconds());
+            verifyHmacSignature(parsed.timestampSeconds(), rawBody, parsed.signatureHex());
+
+            JsonNode root;
+            try {
+                root = objectMapper.readTree(rawBody);
+            } catch (Exception ex) {
+                throw ApiException.badRequest("INVALID_JSON", "Malformed webhook JSON payload");
+            }
+
+            String eventId = textOrThrow(root, "id", "MISSING_EVENT_ID");
+            String eventType = textOrThrow(root, "type", "MISSING_EVENT_TYPE");
+            JsonNode data = root.path("data");
+            if (data.isMissingNode() || !data.isObject()) {
+                throw ApiException.badRequest("INVALID_DATA", "Webhook payload must contain data object");
+            }
+            String orderIdRaw = textOrThrow(data, "order_id", "MISSING_ORDER_ID");
+            UUID orderId = GeoMath.parseUuid(orderIdRaw, "order_id");
+            if (!data.hasNonNull("amount") || !data.get("amount").isNumber()) {
+                throw ApiException.badRequest("INVALID_AMOUNT", "Payment amount must be provided as a number");
+            }
+            BigDecimal webhookAmount = data.get("amount").decimalValue();
+            String payloadHash = sha256Hex(rawBody);
+
+            Map<String, Object> result;
+            try {
+                result = txTemplate.execute(status -> persistVerifiedWebhook(
+                        eventId, eventType, orderId, webhookAmount, payloadHash, parsed.timestampSeconds()));
+            } catch (DataIntegrityViolationException ex) {
+                throw ApiException.conflict("WEBHOOK_REPLAY", "Webhook event has already been processed");
+            }
             webhookSuccessCounter.increment();
             return result;
         } catch (RuntimeException ex) {
@@ -73,36 +118,12 @@ public class PaymentWebhookService {
         }
     }
 
-    private Map<String, Object> processWebhookInternal(String rawBody, String signatureHeader) {
-        if (rawBody == null || rawBody.isBlank()) {
-            throw ApiException.badRequest("EMPTY_BODY", "Webhook body cannot be empty");
-        }
-        if (signatureHeader == null || signatureHeader.isBlank()) {
-            throw ApiException.unauthorized("MISSING_SIGNATURE", "Missing X-Signature header");
-        }
-
-        ParsedSignature parsed = parseSignatureHeader(signatureHeader);
-        verifyTimestamp(parsed.timestampSeconds());
-        verifyHmacSignature(parsed.timestampSeconds(), rawBody, parsed.signatureHex());
-
-        JsonNode root;
-        try {
-            root = objectMapper.readTree(rawBody);
-        } catch (Exception ex) {
-            throw ApiException.badRequest("INVALID_JSON", "Malformed webhook JSON payload");
-        }
-
-        String eventId = textOrThrow(root, "id", "MISSING_EVENT_ID");
-        String eventType = textOrThrow(root, "type", "MISSING_EVENT_TYPE");
-        JsonNode data = root.path("data");
-        if (data.isMissingNode() || !data.isObject()) {
-            throw ApiException.badRequest("INVALID_DATA", "Webhook payload must contain data object");
-        }
-
-        String orderIdRaw = textOrThrow(data, "order_id", "MISSING_ORDER_ID");
-        UUID orderId = GeoMath.parseUuid(orderIdRaw, "order_id");
-
-        // Replay protection: reject duplicate event IDs strictly
+    private Map<String, Object> persistVerifiedWebhook(String eventId,
+                                                       String eventType,
+                                                       UUID orderId,
+                                                       BigDecimal webhookAmount,
+                                                       String payloadHash,
+                                                       long signatureTs) {
         if (webhookEventRepository.existsByEventId(eventId)) {
             throw ApiException.conflict("WEBHOOK_REPLAY", "Webhook event has already been processed");
         }
@@ -110,23 +131,14 @@ public class PaymentWebhookService {
         Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> ApiException.notFound("ORDER_NOT_FOUND", "Referenced order not found"));
 
-        if (!data.hasNonNull("amount") || !data.get("amount").isNumber()) {
-            throw ApiException.badRequest("INVALID_AMOUNT", "Payment amount must be provided as a number");
-        }
-        BigDecimal webhookAmount = data.get("amount").decimalValue();
         if (webhookAmount.compareTo(order.getTotal()) != 0) {
             throw ApiException.badRequest("AMOUNT_MISMATCH",
                     "Payment amount does not match server-calculated order total");
         }
 
-        String payloadHash = sha256Hex(rawBody);
         PaymentWebhookEvent event = new PaymentWebhookEvent(
-                UUID.randomUUID(), eventId, eventType, orderId, payloadHash, parsed.timestampSeconds(), "PROCESSED");
-        try {
-            webhookEventRepository.saveAndFlush(event);
-        } catch (DataIntegrityViolationException ex) {
-            throw ApiException.conflict("WEBHOOK_REPLAY", "Webhook event has already been processed");
-        }
+                UUID.randomUUID(), eventId, eventType, orderId, payloadHash, signatureTs, "PROCESSED");
+        webhookEventRepository.saveAndFlush(event);
 
         Instant now = Instant.now();
         Payment payment = paymentRepository.findByOrderId(orderId)
