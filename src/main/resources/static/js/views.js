@@ -374,16 +374,13 @@ window.TomatoViews = (() => {
           activeLeafletMap.remove();
           activeLeafletMap = null;
         }
-        const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
-        const tileUrl = isDark
-          ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
-          : 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
+        const tileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
         const centerLat = restaurants[0]?.lat ?? riders[0]?.lat ?? 28.6139;
         const centerLng = restaurants[0]?.lng ?? riders[0]?.lng ?? 77.2090;
         activeLeafletMap = window.L.map(canvas, { zoomControl: true }).setView([centerLat, centerLng], 13);
         window.L.tileLayer(tileUrl, {
-          attribution: '&copy; OpenStreetMap &copy; CARTO',
+          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
           maxZoom: 19
         }).addTo(activeLeafletMap);
 
