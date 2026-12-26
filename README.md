@@ -151,7 +151,7 @@ mvn -B test
 
 ### Verified Test Results (Local Run)
 
-`mvn -B test` -> **`BUILD SUCCESS`** (`Tests run: 7, Failures: 0, Errors: 0, Skipped: 0`, Java 21.0.12.1, Spring Boot 3.3.4):
+`mvn -B clean test` -> **`BUILD SUCCESS`** (`Tests run: 7, Failures: 0, Errors: 0, Skipped: 0`, Java 25.0.2, Spring Boot 3.5.16):
 - `TomatoLiveIntegrationTest` (**3/3 passed**):
   - `authAndRbacFlow`: register, valid login, invalid login (`401 INVALID_CREDENTIALS`), unauthorized access (`401`), customer blocked from admin ops (`403`).
   - `orderIdempotencyPaymentWebhookAndStateMachine`: exact `POST /api/eval/actors` contract, server-calculated total overriding spoofed `1.00 -> 250.00`, duplicate `Idempotency-Key` replay returning original order, cross-customer `403`, payment gate blocking `ACCEPTED`, invalid HMAC (`401`), stale timestamp (`401`), amount mismatch (`400`), valid webhook (`200`), replay rejection (`409`), illegal `PLACED -> READY` transition (`409`), `PLACED -> ACCEPTED -> READY` publishing dispatch event.
