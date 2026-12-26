@@ -386,6 +386,27 @@ window.TomatoViews = (() => {
 
         mapMarkersLayer = window.L.layerGroup().addTo(activeLeafletMap);
         const bounds = [];
+        const restById = new Map(restaurants.map((r) => [r.id, r]));
+        const riderById = new Map(riders.map((r) => [r.id, r]));
+
+        // Draw real active delivery route polylines (rider -> restaurant -> customer) when coords exist
+        deliveries.forEach((ord) => {
+          const rest = restById.get(ord.restaurantId);
+          const rider = ord.riderId ? riderById.get(ord.riderId) : null;
+          if (rider && rest && ord.status === 'READY') {
+            window.L.polyline([[rider.lat, rider.lng], [rest.lat, rest.lng], [ord.lat, ord.lng]], {
+              color: '#06b6d4', weight: 2, opacity: 0.65, dashArray: '6 5'
+            }).addTo(mapMarkersLayer);
+          } else if (rider && ord.status === 'PICKED_UP') {
+            window.L.polyline([[rider.lat, rider.lng], [ord.lat, ord.lng]], {
+              color: '#10b981', weight: 2.5, opacity: 0.8
+            }).addTo(mapMarkersLayer);
+          } else if (rest) {
+            window.L.polyline([[rest.lat, rest.lng], [ord.lat, ord.lng]], {
+              color: '#f97316', weight: 1.5, opacity: 0.4, dashArray: '4 6'
+            }).addTo(mapMarkersLayer);
+          }
+        });
 
         restaurants.forEach((rest) => {
           bounds.push([rest.lat, rest.lng]);
@@ -399,10 +420,10 @@ window.TomatoViews = (() => {
         deliveries.forEach((ord) => {
           bounds.push([ord.lat, ord.lng]);
           const m = window.L.circleMarker([ord.lat, ord.lng], {
-            radius: 8, color: '#ffffff', weight: 2, fillColor: '#10b981', fillOpacity: 0.95
+            radius: 7, color: '#ffffff', weight: 2, fillColor: '#10b981', fillOpacity: 0.95
           }).addTo(mapMarkersLayer);
           m.on('click', () => showOrder(ord));
-          m.bindTooltip(`Order ${shortId(ord.orderId)} (${ord.status})`);
+          m.bindTooltip(`Delivery ${shortId(ord.orderId)} · ${ord.status}`);
         });
 
         riders.forEach((r) => {
@@ -422,7 +443,14 @@ window.TomatoViews = (() => {
         renderSvgFallbackMap(canvas, riders, restaurants, deliveries, { showRider, showRestaurant, showOrder });
       }
     } catch (err) {
-      document.getElementById('dispatchMapCanvas').innerHTML = `<div class="state-panel"><p>${esc(err.message)}</p></div>`;
+      document.getElementById('dispatchMapCanvas').innerHTML = `
+        <div class="state-panel">
+          <h3>Could not load live fleet map</h3>
+          <p>${esc(err.message)}</p>
+          <button class="btn btn-secondary btn-sm" id="mapRetryBtn">Retry</button>
+        </div>`;
+      const retryBtn = document.getElementById('mapRetryBtn');
+      if (retryBtn) retryBtn.addEventListener('click', () => renderMap(root, ctx));
     }
   }
 
@@ -1020,32 +1048,53 @@ window.TomatoViews = (() => {
      ========================================================= */
   function renderAssistant(root, ctx) {
     const history = ctx.chatHistory || [];
+    const formatSource = (src) => {
+      if (src === 'greeting') return { label: 'Conversational', cls: 'badge-green' };
+      if (src === 'openai') return { label: 'OpenAI + Tools', cls: 'badge-cyan' };
+      if (src === 'deterministic-db-fallback') return { label: 'Verified DB Fallback', cls: 'badge-amber' };
+      return { label: src || 'Status', cls: 'badge-neutral' };
+    };
+
     root.innerHTML = `
       <div class="chat-layout">
         <div class="card" style="display:flex;flex-direction:column">
           <div class="card-head">
             <h2>AI Operations Assistant</h2>
-            <span class="badge badge-cyan">DB &amp; Tool Grounded</span>
+            <div class="toolbar">
+              <span class="badge badge-cyan">DB &amp; Tool Grounded</span>
+              ${history.length > 0 ? '<button class="btn btn-secondary btn-sm" id="chatClearBtn">Clear Chat</button>' : ''}
+            </div>
           </div>
           <div class="chat-messages" id="chatMessages">
             ${history.length === 0 ? `
               <div class="state-panel" style="padding:36px 12px">
                 <h3>Ask grounded operational questions</h3>
-                <p>Answers come strictly from real PostgreSQL &amp; Redis records via <code>POST /api/ops/assistant</code> (ADMIN) or <code>POST /api/support/ask</code> (specific order).</p>
-              </div>` : history.map((m) => `
+                <p>Greetings respond naturally. Order and dispatch questions query real PostgreSQL &amp; Redis records via <code>POST /api/ops/assistant</code> (ADMIN) or <code>POST /api/support/ask</code>.</p>
+              </div>` : history.map((m, idx) => {
+                const badge = m.source ? formatSource(m.source) : null;
+                return `
                 <div class="chat-bubble ${m.role}">
                   <div class="chat-meta">
                     <strong>${m.role === 'user' ? 'You' : 'Tomato Live Assistant'}</strong>
-                    ${m.source ? `<span class="badge badge-neutral">${esc(m.source)}</span>` : ''}
+                    ${badge ? `<span class="badge ${badge.cls}">${esc(badge.label)}</span>` : ''}
+                    ${m.time ? `<span class="mono-dim" style="margin-left:auto">${esc(m.time)}</span>` : ''}
                   </div>
                   <div>${esc(m.text)}</div>
-                  ${m.data ? `<details style="margin-top:8px"><summary class="mono-dim" style="cursor:pointer">Inspect verified tool data</summary><pre class="code-box" style="margin-top:6px;max-height:200px">${esc(JSON.stringify(m.data, null, 2))}</pre></details>` : ''}
-                </div>`).join('')}
+                  ${m.validationFallback ? '<div class="mono-dim" style="margin-top:6px;font-size:11px">Note: AI provider output contradicted verified order status and was replaced with the database template.</div>' : ''}
+                  ${m.retryPrompt ? `<button class="btn btn-secondary btn-sm" style="margin-top:8px" data-retry-idx="${idx}">Retry</button>` : ''}
+                  ${m.data && Object.keys(m.data).length > 0 ? `<details style="margin-top:8px"><summary class="mono-dim" style="cursor:pointer">Inspect verified tool data</summary><pre class="code-box" style="margin-top:6px;max-height:200px">${esc(JSON.stringify(m.data, null, 2))}</pre></details>` : ''}
+                </div>`;
+              }).join('')}
+            ${ctx.chatPending ? `
+              <div class="chat-bubble assistant">
+                <div class="chat-meta"><strong>Tomato Live Assistant</strong><span class="badge badge-neutral">Checking</span></div>
+                <div class="typing-indicator" aria-label="Assistant is typing"><span></span><span></span><span></span></div>
+              </div>` : ''}
           </div>
           <div class="chat-composer">
-            <input class="input" id="chatOrderId" style="width:200px" placeholder="Optional Order UUID" />
-            <input class="input input-grow" id="chatQuestion" placeholder="Ask about delayed orders, dispatch performance, or a specific order…" />
-            <button class="btn btn-primary" id="chatSendBtn">Ask</button>
+            <input class="input" id="chatOrderId" style="width:200px" placeholder="Optional Order UUID" value="${esc(ctx.chatOrderId || '')}" />
+            <input class="input input-grow" id="chatQuestion" placeholder="Say Hi, or ask about delayed orders, dispatch performance, or a specific order..." />
+            <button class="btn btn-primary" id="chatSendBtn" ${ctx.chatPending ? 'disabled' : ''}>${ctx.chatPending ? 'Sending...' : 'Ask'}</button>
           </div>
         </div>
 
@@ -1053,6 +1102,8 @@ window.TomatoViews = (() => {
           <div class="card-head"><h3>Quick Prompts</h3></div>
           <div class="card-body" style="display:flex;flex-direction:column;gap:8px">
             ${[
+              'Hi',
+              'Kaise ho?',
               'Which orders are delayed?',
               'What is causing delivery delays?',
               'Summarize dispatch performance',
@@ -1062,17 +1113,24 @@ window.TomatoViews = (() => {
         </div>
       </div>`;
 
-    const send = async () => {
-      const q = document.getElementById('chatQuestion').value.trim();
-      const oid = document.getElementById('chatOrderId').value.trim();
+    const msgBox = document.getElementById('chatMessages');
+    if (msgBox) msgBox.scrollTop = msgBox.scrollHeight;
+
+    const send = async (overrideQ, overrideOid) => {
+      if (ctx.chatPending) return;
+      const q = (overrideQ !== undefined ? overrideQ : document.getElementById('chatQuestion').value).trim();
+      const oid = (overrideOid !== undefined ? overrideOid : document.getElementById('chatOrderId').value).trim();
       if (!q) return;
+      ctx.chatOrderId = oid;
       if (!window.TomatoApi.getToken()) {
         window.TomatoApp.toast('Please sign in first to query the assistant.', 'error');
         return;
       }
 
-      history.push({ role: 'user', text: oid ? `[Order ${shortId(oid)}] ${q}` : q });
+      const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      history.push({ role: 'user', text: oid ? `[Order ${shortId(oid)}] ${q}` : q, time: nowTime });
       ctx.chatHistory = history;
+      ctx.chatPending = true;
       renderAssistant(root, ctx);
 
       try {
@@ -1093,21 +1151,42 @@ window.TomatoViews = (() => {
           role: 'assistant',
           text: res.data.answer,
           source: res.data.source,
-          data: res.data.data
+          validationFallback: Boolean(res.data.validationFallback),
+          data: res.data.data,
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         });
       } catch (err) {
-        history.push({ role: 'assistant', text: `Error: ${err.message}`, source: err.code || 'ERROR' });
+        history.push({
+          role: 'assistant',
+          text: `Error: ${err.message}`,
+          source: err.code || 'ERROR',
+          retryPrompt: { q, oid },
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        });
+      } finally {
+        ctx.chatPending = false;
       }
       ctx.chatHistory = history;
       renderAssistant(root, ctx);
     };
 
-    document.getElementById('chatSendBtn').addEventListener('click', send);
+    const clearBtn = document.getElementById('chatClearBtn');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => {
+        ctx.chatHistory = [];
+        ctx.chatPending = false;
+        renderAssistant(root, ctx);
+      });
+    }
+    document.getElementById('chatSendBtn').addEventListener('click', () => send());
     document.getElementById('chatQuestion').addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); });
     root.querySelectorAll('[data-prompt]').forEach((chip) => {
-      chip.addEventListener('click', () => {
-        document.getElementById('chatQuestion').value = chip.dataset.prompt;
-        send();
+      chip.addEventListener('click', () => send(chip.dataset.prompt));
+    });
+    root.querySelectorAll('[data-retry-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const entry = history[Number(btn.dataset.retryIdx)];
+        if (entry && entry.retryPrompt) send(entry.retryPrompt.q, entry.retryPrompt.oid);
       });
     });
   }
