@@ -24,6 +24,8 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
 
     List<Order> findByAssignedRiderIdOrderByCreatedAtDesc(UUID riderId);
 
+    List<Order> findByAssignedRiderIdAndStatusInOrderByCreatedAtAsc(UUID riderId, List<OrderStatus> statuses);
+
     long countByStatus(OrderStatus status);
 
     long countByStatusAndAssignedRiderIdIsNull(OrderStatus status);
