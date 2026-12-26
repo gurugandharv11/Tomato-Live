@@ -2,8 +2,12 @@ package com.tomato.live;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.tomato.live.auth.entity.Role;
+import com.tomato.live.auth.entity.User;
+import com.tomato.live.auth.repository.UserRepository;
 import com.tomato.live.restaurant.entity.MenuItem;
 import com.tomato.live.restaurant.repository.MenuItemRepository;
+import com.tomato.live.security.JwtService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -11,6 +15,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -33,23 +38,18 @@ class OpsPlatformApiTest {
     @Autowired private MockMvc mockMvc;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private MenuItemRepository menuItemRepository;
+    @Autowired private UserRepository userRepository;
+    @Autowired private PasswordEncoder passwordEncoder;
+    @Autowired private JwtService jwtService;
 
     @Test
     @DisplayName("Ops Platform APIs enforce ADMIN RBAC and return real DB telemetry")
     void opsEndpointsEnforceRbacAndReturnLiveData() throws Exception {
-        // Register an ADMIN
+        // Provision an ADMIN through authorized internal repository (public ADMIN registration is blocked with 403)
         String adminEmail = "ops-admin-" + UUID.randomUUID().toString().substring(0, 8) + "@tomato.live";
-        MvcResult adminReg = mockMvc.perform(post("/api/auth/register")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of(
-                                "email", adminEmail,
-                                "password", "AdminPass!123",
-                                "fullName", "Ops Lead",
-                                "role", "ADMIN"
-                        ))))
-                .andExpect(status().isCreated())
-                .andReturn();
-        String adminToken = objectMapper.readTree(adminReg.getResponse().getContentAsString()).get("token").asText();
+        UUID adminId = UUID.randomUUID();
+        User admin = userRepository.save(new User(adminId, adminEmail, passwordEncoder.encode("AdminPass!123"), "Ops Lead", Role.ADMIN));
+        String adminToken = jwtService.generateToken(admin.getId(), admin.getEmail(), Role.ADMIN, admin.getId());
 
         // Provision real actors + place an order
         MvcResult actorsRes = mockMvc.perform(post("/api/eval/actors")
