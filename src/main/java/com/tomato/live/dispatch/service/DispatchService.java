@@ -26,9 +26,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.*;
@@ -49,6 +52,7 @@ public class DispatchService {
     private final EtaService etaService;
     private final TrackingEventBus trackingEventBus;
     private final AppProperties.Dispatch dispatchProps;
+    private final TransactionTemplate requiresNewTx;
 
     public DispatchService(OrderRepository orderRepository,
                            RestaurantRepository restaurantRepository,
@@ -59,7 +63,8 @@ public class DispatchService {
                            DispatchEventRepository dispatchEventRepository,
                            EtaService etaService,
                            TrackingEventBus trackingEventBus,
-                           AppProperties.Dispatch dispatchProps) {
+                           AppProperties.Dispatch dispatchProps,
+                           PlatformTransactionManager transactionManager) {
         this.orderRepository = orderRepository;
         this.restaurantRepository = restaurantRepository;
         this.riderRepository = riderRepository;
@@ -70,6 +75,8 @@ public class DispatchService {
         this.etaService = etaService;
         this.trackingEventBus = trackingEventBus;
         this.dispatchProps = dispatchProps;
+        this.requiresNewTx = new TransactionTemplate(transactionManager);
+        this.requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     /**
@@ -314,19 +321,43 @@ public class DispatchService {
     }
 
     /**
-     * Expires all overdue PENDING offers and immediately attempts to dispatch the next eligible rider.
+     * Expires overdue PENDING offers independently — one short REQUIRES_NEW transaction per offer,
+     * strictly locking the ORDER row first (matching acceptOffer and dispatchOrder) to prevent
+     * cross-offer deadlocks and avoid rolling back the entire batch on a single failure.
      */
-    @Transactional
     public int expireOverdueOffers() {
-        Instant now = Instant.now();
-        List<DeliveryOffer> overdue = offerRepository.findByStatusAndExpiresAtLessThanEqual(OfferStatus.PENDING, now);
+        Instant scanTime = Instant.now();
+        List<DeliveryOffer> overdue = offerRepository.findByStatusAndExpiresAtLessThanEqual(OfferStatus.PENDING, scanTime);
         int count = 0;
-        for (DeliveryOffer offer : overdue) {
-            int updated = offerRepository.markExpired(offer.getId(), now);
-            if (updated == 1) {
-                count++;
-                log.info("Expired offer {} for order {} rider {}", offer.getId(), offer.getOrderId(), offer.getRiderId());
-                dispatchOrder(offer.getOrderId());
+        for (DeliveryOffer snapshot : overdue) {
+            UUID offerId = snapshot.getId();
+            UUID orderId = snapshot.getOrderId();
+            UUID riderId = snapshot.getRiderId();
+            try {
+                boolean expired = Boolean.TRUE.equals(requiresNewTx.execute(status -> {
+                    Instant now = Instant.now();
+                    // Consistent lock acquisition order: ORDER -> OFFER
+                    if (orderRepository.findByIdForUpdate(orderId).isEmpty()) {
+                        return false;
+                    }
+                    DeliveryOffer offer = offerRepository.findById(offerId).orElse(null);
+                    if (offer == null || offer.getStatus() != OfferStatus.PENDING || offer.getExpiresAt().isAfter(now)) {
+                        return false;
+                    }
+                    return offerRepository.markExpired(offerId, now) == 1;
+                }));
+                if (expired) {
+                    count++;
+                    log.info("Expired offer {} for order {} rider {}", offerId, orderId, riderId);
+                    try {
+                        requiresNewTx.executeWithoutResult(status -> dispatchOrder(orderId));
+                    } catch (Exception dispatchEx) {
+                        log.warn("Re-dispatch after expiring offer {} failed for order {}: {}",
+                                offerId, orderId, dispatchEx.getMessage());
+                    }
+                }
+            } catch (Exception ex) {
+                log.warn("Failed to process expiry for offer {} (order {}): {}", offerId, orderId, ex.getMessage());
             }
         }
         return count;
