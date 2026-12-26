@@ -75,7 +75,13 @@ public class AppProperties {
             boolean enabled,
             int authRequestsPerMinute,
             int orderRequestsPerMinute,
+            int orderUserRequestsPerMinute,
             int webhookRequestsPerMinute,
-            int supportRequestsPerMinute
-    ) {}
+            int supportRequestsPerMinute,
+            String trustedProxies
+    ) {
+        public int effectiveOrderUserLimit() {
+            return orderUserRequestsPerMinute > 0 ? orderUserRequestsPerMinute : 1200;
+        }
+    }
 }

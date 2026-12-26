@@ -97,5 +97,7 @@ app:
     enabled: true
     auth-requests-per-minute: 60
     order-requests-per-minute: 120
+    order-user-requests-per-minute: 1200
     webhook-requests-per-minute: 300
     support-requests-per-minute: 40
+    trusted-proxies: ${TRUSTED_PROXIES:}
