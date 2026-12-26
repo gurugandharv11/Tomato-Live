@@ -25,6 +25,8 @@ public interface DeliveryOfferRepository extends JpaRepository<DeliveryOffer, UU
     List<DeliveryOffer> findByStatusAndExpiresAtLessThanEqual(OfferStatus status, Instant now);
 
     long countByStatus(OfferStatus status);
+    List<DeliveryOffer> findTop100ByOrderByOfferedAtDesc();
+    List<DeliveryOffer> findTop100ByStatusOrderByOfferedAtDesc(OfferStatus status);
 
     /**
      * Atomic state transition: PENDING -> ACCEPTED only if not expired.

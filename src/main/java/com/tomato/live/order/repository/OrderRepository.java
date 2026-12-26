@@ -28,6 +28,12 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
 
     long countByStatusAndAssignedRiderIdIsNull(OrderStatus status);
 
+    long countByCreatedAtGreaterThanEqual(Instant since);
+
+    List<Order> findByStatusInOrderByCreatedAtDesc(List<OrderStatus> statuses);
+
+    List<Order> findAllByOrderByCreatedAtDesc();
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT o FROM Order o WHERE o.id = :orderId")
     Optional<Order> findByIdForUpdate(@Param("orderId") UUID orderId);

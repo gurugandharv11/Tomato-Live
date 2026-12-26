@@ -49,6 +49,8 @@ public class DispatchEvent {
     public String getStatus() { return status; }
     public int getAttemptCount() { return attemptCount; }
     public String getLastError() { return lastError; }
+    public Instant getCreatedAt() { return createdAt; }
+    public Instant getProcessedAt() { return processedAt; }
 
     public void markAttempt(String status, String error) {
         this.attemptCount++;

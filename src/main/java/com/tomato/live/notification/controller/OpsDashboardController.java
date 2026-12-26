@@ -1,98 +1,111 @@
 package com.tomato.live.notification.controller;
 
-import com.tomato.live.dispatch.entity.OfferStatus;
-import com.tomato.live.dispatch.repository.DeliveryAssignmentRepository;
-import com.tomato.live.dispatch.repository.DeliveryOfferRepository;
-import com.tomato.live.dispatch.repository.DispatchEventRepository;
-import com.tomato.live.order.entity.OrderStatus;
-import com.tomato.live.order.repository.OrderRepository;
-import com.tomato.live.rider.entity.RiderStatus;
-import com.tomato.live.rider.repository.RiderRepository;
-import com.tomato.live.tracking.service.TrackingSseService;
+import com.fasterxml.jackson.annotation.JsonAlias;
+import com.tomato.live.notification.service.OpsPlatformService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
-import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
- * Bonus feature: Operations dashboard & dispatch metrics API.
+ * Operations Command Center, Fleet Map, Orders/Riders Tables,
+ * Dispatch Monitoring, System Health, and AI Operations Assistant APIs.
+ * Strictly restricted to ADMIN role.
  */
 @RestController
 @RequestMapping("/api/ops")
 @PreAuthorize("hasRole('ADMIN')")
-@Tag(name = "Operations Dashboard", description = "Live dispatch, rider utilization, and order lifecycle metrics")
+@Tag(name = "Operations Dashboard", description = "Live dispatch, rider utilization, fleet map, system health, and ops assistant APIs")
 public class OpsDashboardController {
 
-    private final OrderRepository orderRepository;
-    private final RiderRepository riderRepository;
-    private final DeliveryOfferRepository offerRepository;
-    private final DeliveryAssignmentRepository assignmentRepository;
-    private final DispatchEventRepository dispatchEventRepository;
-    private final TrackingSseService trackingSseService;
+    private final OpsPlatformService opsPlatformService;
 
-    public OpsDashboardController(OrderRepository orderRepository,
-                                  RiderRepository riderRepository,
-                                  DeliveryOfferRepository offerRepository,
-                                  DeliveryAssignmentRepository assignmentRepository,
-                                  DispatchEventRepository dispatchEventRepository,
-                                  TrackingSseService trackingSseService) {
-        this.orderRepository = orderRepository;
-        this.riderRepository = riderRepository;
-        this.offerRepository = offerRepository;
-        this.assignmentRepository = assignmentRepository;
-        this.dispatchEventRepository = dispatchEventRepository;
-        this.trackingSseService = trackingSseService;
+    public OpsDashboardController(OpsPlatformService opsPlatformService) {
+        this.opsPlatformService = opsPlatformService;
     }
 
     @GetMapping("/dashboard")
-    @Operation(summary = "Return aggregated operational metrics for orders, riders, and dispatch")
+    @Operation(summary = "Return aggregated operational KPIs for orders, riders, dispatch, and SSE")
     public ResponseEntity<Map<String, Object>> dashboard() {
-        Map<String, Long> ordersByStatus = new LinkedHashMap<>();
-        for (OrderStatus status : OrderStatus.values()) {
-            ordersByStatus.put(status.name(), orderRepository.countByStatus(status));
-        }
-
-        long onlineRiders = riderRepository.countByStatusIn(List.of(RiderStatus.ONLINE, RiderStatus.BUSY));
-        long unassignedReady = orderRepository.countByStatusAndAssignedRiderIdIsNull(OrderStatus.READY);
-        double surgeRatio = onlineRiders > 0 ? Math.max(1.0, (double) unassignedReady / onlineRiders) : 1.0;
-
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("timestamp", Instant.now().toString());
-        result.put("ordersByStatus", ordersByStatus);
-        result.put("unassignedReadyOrders", unassignedReady);
-        result.put("activeRiders", onlineRiders);
-        result.put("totalRiders", riderRepository.count());
-        result.put("surgeMultiplier", Math.round(surgeRatio * 100.0) / 100.0);
-        result.put("offers", Map.of(
-                "pending", offerRepository.countByStatus(OfferStatus.PENDING),
-                "accepted", offerRepository.countByStatus(OfferStatus.ACCEPTED),
-                "expired", offerRepository.countByStatus(OfferStatus.EXPIRED),
-                "cancelled", offerRepository.countByStatus(OfferStatus.CANCELLED)
-        ));
-        result.put("assignments", Map.of(
-                "active", assignmentRepository.countByStatus("ACTIVE"),
-                "completed", assignmentRepository.countByStatus("COMPLETED")
-        ));
-        result.put("dispatchEvents", Map.of(
-                "dispatched", dispatchEventRepository.countByStatus("DISPATCHED"),
-                "assigned", dispatchEventRepository.countByStatus("ASSIGNED"),
-                "exhausted", dispatchEventRepository.countByStatus("EXHAUSTED")
-        ));
-        result.put("activeSseSubscribers", trackingSseService.activeSubscriberCount());
-        return ResponseEntity.ok(result);
+        return ResponseEntity.ok(opsPlatformService.buildDashboard());
     }
 
     @GetMapping("/metrics")
     @Operation(summary = "Alias for operational metrics summary")
     public ResponseEntity<Map<String, Object>> metrics() {
-        return dashboard();
+        return ResponseEntity.ok(opsPlatformService.buildDashboard());
     }
+
+    @GetMapping("/orders")
+    @Operation(summary = "Server-side filtered and paginated order listing for operations")
+    public ResponseEntity<Map<String, Object>> listOrders(
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String paymentStatus,
+            @RequestParam(required = false) String q,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        return ResponseEntity.ok(opsPlatformService.listOrders(status, paymentStatus, q, page, size));
+    }
+
+    @GetMapping("/orders/{id}/timeline")
+    @Operation(summary = "Fetch full order detail, items, status history timeline, offers, and assignment")
+    public ResponseEntity<Map<String, Object>> orderTimeline(@PathVariable UUID id) {
+        return ResponseEntity.ok(opsPlatformService.getOrderTimeline(id));
+    }
+
+    @GetMapping("/riders")
+    @Operation(summary = "List riders enriched with live Redis GEO coordinates, heartbeat age, and total deliveries")
+    public ResponseEntity<List<Map<String, Object>>> listRiders(
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String q
+    ) {
+        return ResponseEntity.ok(opsPlatformService.listRiders(status, q));
+    }
+
+    @GetMapping("/map")
+    @Operation(summary = "Return live rider GPS positions, restaurants, and active delivery coordinates")
+    public ResponseEntity<Map<String, Object>> liveMap() {
+        return ResponseEntity.ok(opsPlatformService.buildLiveMap());
+    }
+
+    @GetMapping("/dispatch")
+    @Operation(summary = "Return delivery offers, assignment history, and dispatch event attempts")
+    public ResponseEntity<Map<String, Object>> dispatchMonitor(
+            @RequestParam(required = false) String status
+    ) {
+        return ResponseEntity.ok(opsPlatformService.buildDispatchMonitor(status));
+    }
+
+    @GetMapping("/system-health")
+    @Operation(summary = "Return live PostgreSQL, Redis, Redis Streams, worker, SSE, and recent error telemetry")
+    public ResponseEntity<Map<String, Object>> systemHealth() {
+        return ResponseEntity.ok(opsPlatformService.buildSystemHealth());
+    }
+
+    @GetMapping("/notifications")
+    @Operation(summary = "Return recent operational dispatch alerts")
+    public ResponseEntity<List<Map<String, Object>>> notifications() {
+        return ResponseEntity.ok(opsPlatformService.recentNotifications());
+    }
+
+    @PostMapping("/assistant")
+    @Operation(summary = "Query the database-grounded AI operations assistant")
+    public ResponseEntity<Map<String, Object>> assistant(@Valid @RequestBody OpsAssistantRequest request) {
+        return ResponseEntity.ok(opsPlatformService.askOpsAssistant(request.question(), request.orderId()));
+    }
+
+    public record OpsAssistantRequest(
+            @NotBlank(message = "question is required")
+            String question,
+            @JsonAlias({"order_id", "orderId"})
+            UUID orderId
+    ) {}
 }

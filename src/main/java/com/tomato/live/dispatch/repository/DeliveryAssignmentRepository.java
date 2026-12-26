@@ -12,4 +12,7 @@ public interface DeliveryAssignmentRepository extends JpaRepository<DeliveryAssi
     boolean existsByOrderId(UUID orderId);
     List<DeliveryAssignment> findByRiderIdAndStatus(UUID riderId, String status);
     long countByStatus(String status);
+    long countByRiderIdAndStatus(UUID riderId, String status);
+    List<DeliveryAssignment> findTop100ByOrderByAssignedAtDesc();
+    List<DeliveryAssignment> findByStatusOrderByAssignedAtDesc(String status);
 }

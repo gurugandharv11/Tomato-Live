@@ -49,5 +49,8 @@ public class OrderStatusHistory {
     public UUID getOrderId() { return orderId; }
     public String getFromStatus() { return fromStatus; }
     public String getToStatus() { return toStatus; }
+    public UUID getChangedBy() { return changedBy; }
+    public String getActorRole() { return actorRole; }
+    public String getReason() { return reason; }
     public Instant getCreatedAt() { return createdAt; }
 }

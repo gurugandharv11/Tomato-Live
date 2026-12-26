@@ -9,4 +9,6 @@ import java.util.UUID;
 public interface DispatchEventRepository extends JpaRepository<DispatchEvent, UUID> {
     List<DispatchEvent> findTop50ByOrderIdOrderByCreatedAtDesc(UUID orderId);
     long countByStatus(String status);
+    List<DispatchEvent> findTop100ByOrderByCreatedAtDesc();
+    List<DispatchEvent> findTop50ByStatusInOrderByCreatedAtDesc(List<String> statuses);
 }

@@ -1,343 +1,276 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Tomato Live — City Dispatch &amp; Live Tracking Engine</title>
+  <title>Tomato Live — Delivery Operations Platform</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,400&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/styles.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <!-- Leaflet for real interactive dispatch map (gracefully falls back to SVG geo-grid if offline) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="/css/app.css" />
 </head>
 <body>
-  <div class="scroll-progress" id="scrollProgress" aria-hidden="true"></div>
+  <div class="app-shell" id="appShell">
+    <!-- Mobile sidebar backdrop -->
+    <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
 
-  <header class="topbar" id="topbar">
-    <div class="topbar-inner">
-      <a href="#top" class="brand">
-        <span class="brand-mark" aria-hidden="true"></span>
-        <span class="brand-name">Tomato <em>Live</em></span>
-      </a>
-      <nav class="nav-links" aria-label="Primary">
-        <a href="#lifecycle">Lifecycle</a>
-        <a href="#dispatch">Dispatch</a>
-        <a href="#architecture">Guarantees</a>
-        <a href="#workbench">Live Console</a>
-      </nav>
-      <div class="nav-actions">
-        <span class="health-pill" id="healthPill" title="Backend status">
-          <span class="health-dot"></span>
-          <span id="healthText">Checking API</span>
-        </span>
-        <a href="/docs" class="btn btn-primary" target="_blank" rel="noopener">OpenAPI Docs</a>
-      </div>
-    </div>
-  </header>
-
-  <main id="top">
-    <!-- Hero with real 3D perspective stage driven by smooth scroll + pointer tilt -->
-    <section class="hero" data-scroll-section>
-      <div class="hero-copy">
-        <p class="eyebrow">Delhi NCR Dispatch Infrastructure · 50k orders / day</p>
-        <h1 class="display-title">
-          Built to keep every kitchen, rider, and doorstep <em>in quiet sync.</em>
-        </h1>
-        <p class="hero-lead">
-          A Spring Boot 3 &amp; Java 25 modular monolith backed by PostgreSQL transactions,
-          Redis GEO indexing, Redis Streams workers, HMAC-verified webhooks, and Server-Sent Events
-          — engineered so no order is ever double-assigned and no rider is ever overloaded.
-        </p>
-        <div class="hero-cta">
-          <a href="#workbench" class="btn btn-primary btn-lg">Open Live Workbench</a>
-          <a href="#dispatch" class="btn btn-ghost btn-lg">Explore Dispatch Flow</a>
-        </div>
-        <dl class="hero-metrics">
-          <div>
-            <dt>Offer Window</dt>
-            <dd>30<span>s</span></dd>
-          </div>
-          <div>
-            <dt>Heartbeat TTL</dt>
-            <dd>60<span>s</span></dd>
-          </div>
-          <div>
-            <dt>Double Assign</dt>
-            <dd>0<span> guaranteed</span></dd>
-          </div>
-          <div>
-            <dt>Ping Cadence</dt>
-            <dd>5<span>s GEO</span></dd>
-          </div>
-        </dl>
-      </div>
-
-      <div class="hero-stage-wrap" id="heroStageWrap">
-        <div class="stage-3d" id="heroStage">
-          <!-- Floating elevation shadow layer -->
-          <div class="stage-layer layer-shadow" aria-hidden="true"></div>
-
-          <!-- Base tactile street grid slab -->
-          <div class="stage-layer layer-map">
-            <div class="map-header">
-              <span class="mono-label">CONN. PLACE · 28.6139°N, 77.2090°E</span>
-              <span class="live-chip">REDIS GEO</span>
-            </div>
-            <svg class="city-grid" viewBox="0 0 420 280" role="img" aria-label="Stylized New Delhi dispatch route">
-              <defs>
-                <pattern id="minorGrid" width="28" height="28" patternUnits="userSpaceOnUse">
-                  <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#E5DEC9" stroke-width="0.9" />
-                </pattern>
-              </defs>
-              <rect width="420" height="280" fill="#FBF8F1" />
-              <rect width="420" height="280" fill="url(#minorGrid)" />
-              <!-- Major avenues -->
-              <path d="M 0 198 Q 140 165 250 120 T 420 68" fill="none" stroke="#DDD4C1" stroke-width="11" stroke-linecap="round" />
-              <path d="M 74 0 L 148 280" fill="none" stroke="#DDD4C1" stroke-width="8" />
-              <path d="M 290 0 L 236 280" fill="none" stroke="#DDD4C1" stroke-width="7" />
-              <circle cx="212" cy="138" r="34" fill="none" stroke="#CFC4AE" stroke-width="5" />
-              <!-- Active route curve -->
-              <path id="demoRoute" d="M 104 202 C 138 148, 180 132, 212 138 S 282 98, 326 78" fill="none" stroke="#C93822" stroke-width="3.5" stroke-dasharray="7 6" stroke-linecap="round" />
-              <!-- Restaurant pin -->
-              <g transform="translate(104, 202)">
-                <circle r="11" fill="#1D1916" />
-                <circle r="4" fill="#F6F2EA" />
-              </g>
-              <!-- Customer pin -->
-              <g transform="translate(326, 78)">
-                <circle r="11" fill="#216344" />
-                <circle r="4" fill="#F6F2EA" />
-              </g>
-              <!-- Animated rider puck -->
-              <g id="heroRiderPuck" transform="translate(198, 140)">
-                <circle r="15" fill="#C93822" opacity="0.2" class="rider-pulse" />
-                <circle r="8" fill="#C93822" stroke="#FFFDF9" stroke-width="2.5" />
-              </g>
+    <!-- Sidebar Navigation -->
+    <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
+      <div class="sidebar-header">
+        <a href="#/overview" class="brand">
+          <span class="brand-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="6" cy="18" r="2.5" stroke="#F97316"/>
+              <circle cx="18" cy="6" r="2.5" stroke="#22D3EE"/>
+              <path d="M8 16.5C10.5 11 13 8.5 15.6 7" stroke="#06B6D4"/>
             </svg>
-            <div class="map-legend">
-              <span><i class="dot dot-dark"></i>Kitchen</span>
-              <span><i class="dot dot-tomato"></i>Rider</span>
-              <span><i class="dot dot-green"></i>Doorstep</span>
-            </div>
-          </div>
+          </span>
+          <span class="brand-text">
+            <strong>Tomato Live</strong>
+            <small>Ops Platform</small>
+          </span>
+        </a>
+        <button class="icon-btn mobile-only" id="closeSidebarBtn" aria-label="Close navigation">&times;</button>
+      </div>
 
-          <!-- Floating 3D order ticket card -->
-          <div class="stage-layer layer-card card-order">
-            <div class="ticket-row">
-              <span class="mono-label">ORDER · READY</span>
-              <span class="badge badge-paid">PAYMENT VERIFIED</span>
-            </div>
-            <p class="ticket-title">Butter Chicken Bowl × 1</p>
-            <div class="ticket-meta">
-              <span>Server Total</span>
-              <strong>₹250.00</strong>
-            </div>
-          </div>
+      <nav class="sidebar-nav" id="sidebarNav">
+        <div class="nav-group">
+          <span class="nav-group-label">Operations</span>
+          <a href="#/overview" class="nav-item" data-route="overview">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            <span>Command Center</span>
+          </a>
+          <a href="#/map" class="nav-item" data-route="map">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
+            <span>Live Dispatch Map</span>
+          </a>
+          <a href="#/orders" class="nav-item" data-route="orders">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="13" y2="16"/></svg>
+            <span>Order Management</span>
+          </a>
+          <a href="#/riders" class="nav-item" data-route="riders">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-3 11.5V14l-3-3 4-3 2 3h2"/></svg>
+            <span>Rider Fleet</span>
+          </a>
+          <a href="#/dispatch" class="nav-item" data-route="dispatch">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            <span>Dispatch Monitor</span>
+          </a>
+        </div>
 
-          <!-- Floating 3D ETA badge -->
-          <div class="stage-layer layer-card card-eta">
-            <span class="mono-label">SSE STREAM</span>
-            <p class="eta-big" id="heroEta">11 min</p>
-            <span class="eta-sub">Haversine · live GPS</span>
-          </div>
+        <div class="nav-group">
+          <span class="nav-group-label">Experience &amp; AI</span>
+          <a href="#/tracking" class="nav-item" data-route="tracking">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></svg>
+            <span>Customer Tracking</span>
+          </a>
+          <a href="#/assistant" class="nav-item" data-route="assistant">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span>AI Ops Assistant</span>
+          </a>
+        </div>
 
-          <!-- Floating 3D lock badge -->
-          <div class="stage-layer layer-card card-lock">
-            <span class="mono-label">POSTGRES LOCK</span>
-            <p class="lock-line"><code>UNIQUE(order_id)</code> · capacity 1/2</p>
+        <div class="nav-group">
+          <span class="nav-group-label">Developer</span>
+          <a href="#/playground" class="nav-item" data-route="playground">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            <span>API Playground</span>
+          </a>
+          <a href="#/health" class="nav-item" data-route="health">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <span>System Health</span>
+          </a>
+          <a href="/docs" class="nav-item" target="_blank" rel="noopener">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            <span>OpenAPI / Docs</span>
+          </a>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="env-status" id="sidebarEnvStatus">
+          <span class="status-dot is-checking" id="sidebarHealthDot"></span>
+          <div>
+            <strong id="sidebarHealthText">Checking API…</strong>
+            <small>Java 25 · Spring Boot 3.5</small>
           </div>
         </div>
       </div>
-    </section>
+    </aside>
 
-    <!-- Scroll-linked 3D Order Lifecycle -->
-    <section class="section" id="lifecycle" data-scroll-section>
-      <div class="section-head">
-        <p class="eyebrow">State Machine · M2 &amp; M6</p>
-        <h2>Every transition is earned, verified, and audited.</h2>
-        <p class="section-sub">
-          Client-submitted totals are discarded at the door. Restaurants cannot accept an order
-          until an HMAC-SHA256 webhook verifies the exact raw payload and amount.
-        </p>
-      </div>
-
-      <div class="lifecycle-track">
-        <article class="step-card depth-card" data-depth="1">
-          <span class="step-index">01</span>
-          <h3>Placed</h3>
-          <p>Requires <code>Idempotency-Key</code>. Server fetches menu prices from PostgreSQL and stores a replay-safe response record.</p>
-          <span class="step-route">POST /api/orders</span>
-        </article>
-        <article class="step-card depth-card" data-depth="2">
-          <span class="step-index">02</span>
-          <h3>Payment Verified</h3>
-          <p>Raw bytes checked against <code>t.&lt;raw_body&gt;</code> with constant-time HMAC comparison, skew tolerance, and unique event ID.</p>
-          <span class="step-route">POST /api/payments/webhook</span>
-        </article>
-        <article class="step-card depth-card" data-depth="3">
-          <span class="step-index">03</span>
-          <h3>Accepted &amp; Ready</h3>
-          <p>Only paid orders move to <code>ACCEPTED</code>. Moving to <code>READY</code> publishes to Redis Streams after commit.</p>
-          <span class="step-route">POST /api/orders/{id}/status</span>
-        </article>
-        <article class="step-card depth-card" data-depth="4">
-          <span class="step-index">04</span>
-          <h3>Dispatched &amp; Delivered</h3>
-          <p>Nearest online rider receives a 30s offer. Atomic capacity reservation locks the order, streams SSE ETA updates, and releases capacity on drop-off.</p>
-          <span class="step-route">GET /api/orders/{id}/track</span>
-        </article>
-      </div>
-    </section>
-
-    <!-- Tactile 3D Dispatch Story -->
-    <section class="section section-tinted" id="dispatch" data-scroll-section>
-      <div class="split-layout">
-        <div class="split-copy">
-          <p class="eyebrow">Async Dispatch · M3 &amp; M4</p>
-          <h2>No HTTP thread ever waits on a rider search.</h2>
-          <p>
-            Every 5 seconds, riders ping coordinates straight into Redis GEO and a sorted last-seen
-            set—zero PostgreSQL write amplification on idle pings. When an order turns <code>READY</code>,
-            a background Redis Streams consumer pulls eligible riders, scores distance plus active
-            batching load and city surge ratio, and issues a single expiring 30-second offer.
-          </p>
-          <ul class="clean-list">
-            <li><strong>60-second heartbeat cutoff:</strong> silent riders automatically drop offline and leave the GEO index.</li>
-            <li><strong>Single pending offer index:</strong> PostgreSQL partial unique index prevents competing pending offers per order.</li>
-            <li><strong>Atomic acceptance chain:</strong> row lock on <code>orders</code> → conditional offer update → capacity reservation → <code>UNIQUE(order_id)</code> assignment insert.</li>
-            <li><strong>Automatic retry rotation:</strong> overdue offers expire every 2 seconds and move immediately to the next nearest rider.</li>
-          </ul>
+    <!-- Main Content Column -->
+    <div class="main-col">
+      <!-- Top Header Bar -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn mobile-only" id="openSidebarBtn" aria-label="Open navigation">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <div class="page-heading">
+            <h1 id="pageTitle">Command Center</h1>
+            <span class="page-subtitle" id="pageSubtitle">Real-time PostgreSQL &amp; Redis telemetry</span>
+          </div>
         </div>
-        <div class="split-visual">
-          <div class="stack-3d" id="dispatchStack">
-            <div class="stack-sheet sheet-back">
-              <div class="sheet-top">
-                <span class="mono-label">LAYER 03 · DATABASE GUARANTEE</span>
+
+        <div class="topbar-right">
+          <button class="search-trigger" id="globalSearchBtn" type="button" title="Search orders, riders, views (Ctrl+K)">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+            <span class="hide-sm">Search…</span>
+            <kbd class="hide-sm">Ctrl K</kbd>
+          </button>
+
+          <button class="icon-btn" id="refreshBtn" type="button" title="Refresh active view">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
+
+          <button class="icon-btn" id="themeToggleBtn" type="button" title="Toggle dark/light theme" aria-label="Toggle theme">
+            <svg id="themeIconDark" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+            <svg id="themeIconLight" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" hidden><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          </button>
+
+          <div class="notif-wrap">
+            <button class="icon-btn" id="notifBtn" type="button" title="Notifications" aria-label="Notifications">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              <span class="notif-dot" id="notifDot" hidden></span>
+            </button>
+            <div class="popover" id="notifPopover" hidden>
+              <div class="popover-head">
+                <strong>Dispatch Alerts</strong>
+                <span class="mono-dim" id="notifCount">0</span>
               </div>
-              <pre class="code-sample">CHECK (active_orders &gt;= 0 AND active_orders &lt;= capacity)
-UNIQUE (order_id) ON delivery_assignments
-WHERE status = 'PENDING' UNIQUE (order_id)</pre>
-            </div>
-            <div class="stack-sheet sheet-mid">
-              <div class="sheet-top">
-                <span class="mono-label">LAYER 02 · REDIS STREAMS WORKER</span>
-                <span class="badge badge-amber">ASYNC</span>
+              <div class="popover-body" id="notifList">
+                <p class="empty-compact">Sign in as ADMIN to view live dispatch alerts.</p>
               </div>
-              <p class="sheet-body">Consumer group <code>dispatch-workers</code> pulls <code>tomato:dispatch:orders</code>, excludes stale riders &gt; 60s, and computes surge multiplier live.</p>
             </div>
-            <div class="stack-sheet sheet-front">
-              <div class="sheet-top">
-                <span class="mono-label">LAYER 01 · ATOMIC OFFER ACCEPT</span>
-                <span class="badge badge-paid">HTTP 200 / 409 / 410</span>
+          </div>
+
+          <div class="profile-wrap">
+            <button class="profile-btn" id="profileBtn" type="button">
+              <span class="avatar" id="profileAvatar">?</span>
+              <span class="profile-meta hide-sm">
+                <strong id="profileName">Sign In</strong>
+                <small id="profileRole">Guest</small>
+              </span>
+            </button>
+            <div class="popover" id="profilePopover" hidden>
+              <div class="popover-head">
+                <strong id="menuEmail">Not signed in</strong>
+                <span class="badge badge-neutral" id="menuRoleBadge">GUEST</span>
               </div>
-              <p class="sheet-body">100 concurrent accept calls for the same order yield exactly <strong>1 assignment</strong> and <strong>99 clean rejections</strong> — zero over-capacity riders.</p>
+              <div class="popover-actions" id="profileActions">
+                <button class="menu-action" id="openAuthBtn">Sign In / Register</button>
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    </section>
+      </header>
 
-    <!-- Engineering Guarantees Grid -->
-    <section class="section" id="architecture" data-scroll-section>
-      <div class="section-head">
-        <p class="eyebrow">Architecture · M1, M5 &amp; M7</p>
-        <h2>Modular monolith today, cleanly bounded for tomorrow.</h2>
-      </div>
-      <div class="guarantees-grid">
-        <article class="g-card depth-card" data-depth="1">
-          <h3>Role-Based JWT Auth</h3>
-          <p>Four strict roles (<code>CUSTOMER</code>, <code>RESTAURANT</code>, <code>RIDER</code>, <code>ADMIN</code>), BCrypt hashing, ownership enforcement on every read/write, and uniform error JSON.</p>
-        </article>
-        <article class="g-card depth-card" data-depth="2">
-          <h3>SSE Live Tracking</h3>
-          <p>Redis Pub/Sub fan-out pushes rider latitude, longitude, status, and Haversine ETA to authorized order owners with clean disconnect handling and zero per-subscriber polling.</p>
-        </article>
-        <article class="g-card depth-card" data-depth="3">
-          <h3>Grounded AI Support</h3>
-          <p>OpenAI tool/function calling invokes <code>getOrderDetails</code>, <code>getRiderLocation</code>, <code>calculateOrderETA</code>, and <code>classifyDelayReason</code> — with deterministic DB fallback if unconfigured.</p>
-        </article>
-        <article class="g-card depth-card" data-depth="4">
-          <h3>Exact Evaluation Hooks</h3>
-          <p><code>POST /api/eval/actors</code> stays completely unregistered unless <code>EVAL_MODE=true</code>, provisioning real DB actors and signed JWTs with the exact evaluator contract.</p>
-        </article>
-      </div>
-    </section>
+      <!-- Active View Mount -->
+      <main class="view-container" id="viewRoot"></main>
+    </div>
+  </div>
 
-    <!-- Interactive Workbench wired to real backend APIs -->
-    <section class="section section-workbench" id="workbench" data-scroll-section>
-      <div class="section-head">
-        <p class="eyebrow">Interactive Console</p>
-        <h2>Talk directly to the running API.</h2>
-        <p class="section-sub">
-          Everything below calls the live backend endpoints on this origin—no mocked data, no fake timers.
-        </p>
+  <!-- Slide-over Detail Drawer -->
+  <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
+  <aside class="drawer" id="detailDrawer" aria-hidden="true">
+    <div class="drawer-head">
+      <div>
+        <h2 id="drawerTitle">Details</h2>
+        <p class="mono-dim" id="drawerSubtitle"></p>
       </div>
+      <button class="icon-btn" id="closeDrawerBtn" aria-label="Close drawer">&times;</button>
+    </div>
+    <div class="drawer-body" id="drawerBody"></div>
+  </aside>
 
-      <div class="workbench-shell depth-card" data-depth="1">
-        <div class="wb-tabs" role="tablist">
-          <button class="wb-tab is-active" data-tab="catalog" role="tab">Kitchens &amp; Menu</button>
-          <button class="wb-tab" data-tab="eval" role="tab">Eval Actors</button>
-          <button class="wb-tab" data-tab="track" role="tab">SSE Tracker</button>
-          <button class="wb-tab" data-tab="support" role="tab">AI Support</button>
+  <!-- Authentication Modal -->
+  <div class="modal-backdrop" id="authModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+      <div class="modal-head">
+        <div>
+          <h2 id="authModalTitle">Sign in to Tomato Live</h2>
+          <p class="muted">JWT authentication against <code>/api/auth</code></p>
         </div>
-
-        <div class="wb-panel is-active" id="tab-catalog">
-          <div class="wb-toolbar">
-            <p class="wb-hint">Fetches live open restaurants via <code>GET /api/restaurants</code>.</p>
-            <button class="btn btn-primary btn-sm" id="loadRestaurantsBtn">Refresh Kitchens</button>
-          </div>
-          <div id="restaurantsList" class="catalog-grid">
-            <p class="empty-note">Click “Refresh Kitchens” to load restaurants from PostgreSQL.</p>
-          </div>
-        </div>
-
-        <div class="wb-panel" id="tab-eval">
-          <div class="wb-toolbar">
-            <p class="wb-hint">Provisions actors using <code>POST /api/eval/actors</code> (requires <code>EVAL_MODE=true</code>).</p>
-            <button class="btn btn-primary btn-sm" id="provisionEvalBtn">Provision 3 Riders · 1 Kitchen · 2 Customers</button>
-          </div>
-          <pre class="wb-output" id="evalOutput">// Response from POST /api/eval/actors will appear here</pre>
-        </div>
-
-        <div class="wb-panel" id="tab-track">
-          <div class="wb-form-row">
-            <input type="text" id="trackOrderId" placeholder="Order UUID" aria-label="Order UUID" />
-            <input type="password" id="trackToken" placeholder="Customer or Admin JWT" aria-label="JWT token" />
-            <button class="btn btn-primary btn-sm" id="connectSseBtn">Connect SSE</button>
-            <button class="btn btn-ghost btn-sm" id="disconnectSseBtn">Stop</button>
-          </div>
-          <pre class="wb-output" id="sseOutput">// Live SSE frames from GET /api/orders/{id}/track will stream here</pre>
-        </div>
-
-        <div class="wb-panel" id="tab-support">
-          <div class="wb-form-row">
-            <input type="text" id="supportOrderId" placeholder="Order UUID" aria-label="Order UUID" />
-            <input type="password" id="supportToken" placeholder="Customer or Admin JWT" aria-label="JWT token" />
-          </div>
-          <div class="wb-form-row">
-            <input type="text" id="supportQuestion" value="Where is my order and why is there any delay?" aria-label="Question" />
-            <button class="btn btn-primary btn-sm" id="askSupportBtn">Ask Support</button>
-          </div>
-          <pre class="wb-output" id="supportOutput">// Grounded response from POST /api/support/ask will appear here</pre>
-        </div>
+        <button class="icon-btn" id="closeAuthModalBtn" aria-label="Close modal">&times;</button>
       </div>
-    </section>
-  </main>
-
-  <footer class="footer">
-    <div class="footer-inner">
-      <div class="footer-brand">
-        <span class="brand-mark" aria-hidden="true"></span>
-        <span><strong>Tomato Live</strong> · Java 25 · Spring Boot 3.5 · PostgreSQL · Redis</span>
+      <div class="modal-tabs">
+        <button class="tab-btn is-active" data-auth-tab="login">Sign In</button>
+        <button class="tab-btn" data-auth-tab="register">Register</button>
       </div>
-      <div class="footer-links">
-        <a href="/api/health" target="_blank" rel="noopener">Health JSON</a>
-        <a href="/docs" target="_blank" rel="noopener">Swagger UI</a>
-        <a href="/v3/api-docs" target="_blank" rel="noopener">OpenAPI Spec</a>
+      <form id="loginForm" class="form-stack">
+        <label class="field">
+          <span>Email</span>
+          <input type="email" id="loginEmail" required placeholder="you@tomato.live" autocomplete="username" />
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <input type="password" id="loginPassword" required placeholder="Enter password" autocomplete="current-password" />
+        </label>
+        <p class="form-note">For local Docker <code>dev</code> profile, seeded accounts use <code>admin@tomato.live</code>, <code>customer@tomato.live</code>, <code>kitchen@tomato.live</code>, or <code>rider@tomato.live</code>.</p>
+        <div class="form-error" id="loginError" hidden></div>
+        <button type="submit" class="btn btn-primary btn-block" id="loginSubmitBtn">Sign In</button>
+      </form>
+      <form id="registerForm" class="form-stack" hidden>
+        <label class="field">
+          <span>Full Name</span>
+          <input type="text" id="regName" required placeholder="Jane Doe" />
+        </label>
+        <label class="field">
+          <span>Email</span>
+          <input type="email" id="regEmail" required placeholder="jane@tomato.live" />
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <input type="password" id="regPassword" required minlength="6" placeholder="Min 6 characters" />
+        </label>
+        <label class="field">
+          <span>Role</span>
+          <select id="regRole">
+            <option value="CUSTOMER">CUSTOMER</option>
+            <option value="RESTAURANT">RESTAURANT</option>
+            <option value="RIDER">RIDER</option>
+            <option value="ADMIN">ADMIN</option>
+          </select>
+        </label>
+        <div class="form-error" id="regError" hidden></div>
+        <button type="submit" class="btn btn-primary btn-block">Create Account</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Global Search Command Palette -->
+  <div class="modal-backdrop" id="searchModal" hidden>
+    <div class="modal modal-search" role="dialog" aria-modal="true" aria-label="Global search">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+        <input type="text" id="globalSearchInput" placeholder="Jump to module or search order / rider ID…" />
+        <kbd>Esc</kbd>
+      </div>
+      <div class="search-results" id="globalSearchResults"></div>
+    </div>
+  </div>
+
+  <!-- Confirmation Dialog -->
+  <div class="modal-backdrop" id="confirmModal" hidden>
+    <div class="modal modal-sm" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <h2 id="confirmTitle">Confirm Action</h2>
+      <p class="muted" id="confirmMessage"></p>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="confirmCancelBtn">Cancel</button>
+        <button class="btn btn-primary" id="confirmOkBtn">Confirm</button>
       </div>
     </div>
-  </footer>
+  </div>
 
-  <script src="/js/app.js" defer></script>
+  <!-- Toast Stack -->
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="/js/api.js"></script>
+  <script src="/js/views.js"></script>
+  <script src="/js/app.js"></script>
 </body>
 </html>

@@ -1,254 +1,473 @@
-(() => {
+/* Tomato Live — Operations Platform Router, Auth, Search, Theme & Drawers */
+window.TomatoApp = (() => {
   'use strict';
 
-  const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const topbar = document.getElementById('topbar');
-  const progressBar = document.getElementById('scrollProgress');
-  const heroStage = document.getElementById('heroStage');
-  const dispatchStack = document.getElementById('dispatchStack');
-  const depthCards = Array.from(document.querySelectorAll('.depth-card'));
-  const heroRiderPuck = document.getElementById('heroRiderPuck');
-  const heroRoute = document.getElementById('demoRoute');
-  const heroEta = document.getElementById('heroEta');
+  const { esc, shortId, fmtCurrency, fmtTime, badgeClassForStatus } = window.TomatoApi;
 
-  // Pointer tilt state
-  let pointerX = 0;
-  let pointerY = 0;
-  let smoothX = 0;
-  let smoothY = 0;
-  let smoothScroll = window.scrollY;
-  let targetScroll = window.scrollY;
+  const ROUTES = {
+    overview: { title: 'Command Center', sub: 'Real-time PostgreSQL & Redis telemetry', render: window.TomatoViews.renderOverview },
+    map: { title: 'Live Dispatch Map', sub: 'Real GPS markers from Redis GEO', render: window.TomatoViews.renderMap },
+    orders: { title: 'Order Management', sub: 'Searchable, paginated order lifecycle table', render: window.TomatoViews.renderOrders },
+    riders: { title: 'Rider Fleet', sub: 'Availability, heartbeat age, and capacity utilization', render: window.TomatoViews.renderRiders },
+    dispatch: { title: 'Dispatch Monitor', sub: 'Offers, selection reasons, and assignment latency', render: window.TomatoViews.renderDispatch },
+    tracking: { title: 'Customer Tracking', sub: 'Server-Sent Events (SSE) live delivery stream', render: window.TomatoViews.renderTracking },
+    assistant: { title: 'AI Ops Assistant', sub: 'Database-grounded tool answers (never fabricated)', render: window.TomatoViews.renderAssistant },
+    playground: { title: 'API Playground', sub: 'Interactive tester for all required endpoints', render: window.TomatoViews.renderPlayground },
+    health: { title: 'System Health', sub: 'Backend, PostgreSQL, Redis, Streams & worker status', render: window.TomatoViews.renderHealth }
+  };
 
-  window.addEventListener('scroll', () => {
-    targetScroll = window.scrollY;
-  }, { passive: true });
+  const ctx = {
+    openDrawer,
+    toast
+  };
 
-  window.addEventListener('pointermove', (e) => {
-    const nx = (e.clientX / window.innerWidth) * 2 - 1;
-    const ny = (e.clientY / window.innerHeight) * 2 - 1;
-    pointerX = Math.max(-1, Math.min(1, nx));
-    pointerY = Math.max(-1, Math.min(1, ny));
-  }, { passive: true });
+  const viewRoot = document.getElementById('viewRoot');
+  const pageTitle = document.getElementById('pageTitle');
+  const pageSubtitle = document.getElementById('pageSubtitle');
 
-  // Smooth 3D scroll + pointer parallax loop
-  const routeLength = heroRoute ? heroRoute.getTotalLength() : 0;
-  let rideProgress = 0.35;
-
-  function animate(now) {
-    smoothScroll += (targetScroll - smoothScroll) * 0.1;
-    smoothX += (pointerX - smoothX) * 0.08;
-    smoothY += (pointerY - smoothY) * 0.08;
-
-    const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-    const ratio = Math.min(1, Math.max(0, smoothScroll / maxScroll));
-
-    if (progressBar) {
-      progressBar.style.width = `${(ratio * 100).toFixed(2)}%`;
-    }
-    if (topbar) {
-      topbar.classList.toggle('scrolled', smoothScroll > 16);
-    }
-
-    if (!prefersReduced) {
-      if (heroStage) {
-        const scrollTiltX = 11 - Math.min(18, smoothScroll * 0.026);
-        const scrollTiltY = -12 + Math.min(18, smoothScroll * 0.022);
-        const rotX = scrollTiltX - smoothY * 5.5;
-        const rotY = scrollTiltY + smoothX * 6.5;
-        const liftY = smoothScroll * 0.07;
-        heroStage.style.transform = `translate3d(0, ${liftY.toFixed(1)}px, 0) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg)`;
-      }
-
-      if (dispatchStack) {
-        const rect = dispatchStack.getBoundingClientRect();
-        const centerOffset = (rect.top + rect.height / 2 - window.innerHeight / 2) / window.innerHeight;
-        const rotX = 10 + centerOffset * 10 - smoothY * 3;
-        const rotY = 8 - centerOffset * 8 + smoothX * 4;
-        dispatchStack.style.transform = `rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg)`;
-      }
-
-      for (const card of depthCards) {
-        const rect = card.getBoundingClientRect();
-        const vh = window.innerHeight || 1;
-        const norm = (rect.top + rect.height / 2 - vh / 2) / vh;
-        const depth = Number(card.dataset.depth || 1);
-        const translateY = Math.max(-22, Math.min(22, norm * (8 + depth * 3.5)));
-        const rotX = Math.max(-4.5, Math.min(4.5, norm * 4));
-        card.style.transform = `perspective(1100px) translate3d(0, ${translateY.toFixed(1)}px, 0) rotateX(${rotX.toFixed(2)}deg)`;
-      }
-
-      // Gentle ambient motion of hero showcase puck along illustrative SVG curve
-      if (heroRoute && heroRiderPuck && routeLength > 0) {
-        rideProgress = (Math.sin(now * 0.00042) + 1) * 0.5;
-        const pt = heroRoute.getPointAtLength(rideProgress * routeLength);
-        heroRiderPuck.setAttribute('transform', `translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)})`);
-        if (heroEta) {
-          const mins = Math.max(2, Math.round(16 - rideProgress * 12));
-          heroEta.textContent = `${mins} min`;
-        }
-      }
-    }
-
-    requestAnimationFrame(animate);
+  function getRoute() {
+    const hash = (window.location.hash || '#/overview').replace(/^#\/?/, '').split('?')[0];
+    return ROUTES[hash] ? hash : 'overview';
   }
-  requestAnimationFrame(animate);
 
-  // Live backend health check
-  const healthPill = document.getElementById('healthPill');
-  const healthText = document.getElementById('healthText');
-  async function checkHealth() {
+  async function renderActiveRoute() {
+    const key = getRoute();
+    const meta = ROUTES[key];
+    pageTitle.textContent = meta.title;
+    pageSubtitle.textContent = meta.sub;
+    document.querySelectorAll('.nav-item[data-route]').forEach((el) => {
+      el.classList.toggle('is-active', el.dataset.route === key);
+    });
+    closeMobileSidebar();
+    await meta.render(viewRoot, ctx);
+    bindDelegatedActions();
+  }
+
+  function bindDelegatedActions() {
+    viewRoot.querySelectorAll('[data-open-auth]').forEach((btn) => {
+      btn.addEventListener('click', openAuthModal);
+    });
+    viewRoot.querySelectorAll('[data-retry]').forEach((btn) => {
+      btn.addEventListener('click', () => renderActiveRoute());
+    });
+    viewRoot.querySelectorAll('[data-open-order]').forEach((el) => {
+      el.addEventListener('click', () => openOrderDrawer(el.dataset.openOrder));
+    });
+  }
+
+  async function openOrderDrawer(orderId) {
+    if (!orderId) return;
+    openDrawer(`Order ${shortId(orderId)}`, orderId, '<div class="skeleton" style="height:160px"></div>');
     try {
-      const res = await fetch('/api/health');
-      if (res.ok) {
-        const data = await res.json();
-        healthPill.classList.add('is-up');
-        healthPill.classList.remove('is-down');
-        healthText.textContent = `API ${data.status || 'UP'}`;
-        return;
-      }
-    } catch (_) {}
-    healthPill.classList.add('is-down');
-    healthPill.classList.remove('is-up');
-    healthText.textContent = 'API Offline';
-  }
-  checkHealth();
+      const { data } = await window.TomatoApi.request(`/api/ops/orders/${encodeURIComponent(orderId)}/timeline`);
+      const o = data.order;
+      const rl = data.riderLocation || {};
+      const nextTransitions = {
+        PLACED: ['ACCEPTED', 'CANCELLED'],
+        ACCEPTED: ['READY', 'CANCELLED'],
+        READY: ['PICKED_UP', 'CANCELLED'],
+        PICKED_UP: ['DELIVERED']
+      }[o.status] || [];
 
-  // Workbench Tabs
-  const tabs = document.querySelectorAll('.wb-tab');
-  const panels = document.querySelectorAll('.wb-panel');
-  tabs.forEach((tab) => {
-    tab.addEventListener('click', () => {
-      tabs.forEach((t) => t.classList.remove('is-active'));
-      panels.forEach((p) => p.classList.remove('is-active'));
-      tab.classList.add('is-active');
-      const target = document.getElementById(`tab-${tab.dataset.tab}`);
-      if (target) target.classList.add('is-active');
-    });
-  });
+      document.getElementById('drawerBody').innerHTML = `
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <span class="badge ${badgeClassForStatus(o.status)}">${esc(o.status)}</span>
+          <span class="badge ${badgeClassForStatus(o.paymentStatus)}">PAY: ${esc(o.paymentStatus)}</span>
+          ${o.etaMinutes !== '' ? `<span class="badge badge-cyan">ETA: ${esc(o.etaMinutes)}m</span>` : ''}
+        </div>
+        <div class="kv-grid">
+          <div class="kv"><small>Customer</small><strong>${esc(o.customerName)}</strong></div>
+          <div class="kv"><small>Restaurant</small><strong>${esc(o.restaurantName)}</strong></div>
+          <div class="kv"><small>Server Total</small><strong>${fmtCurrency(o.total)}</strong></div>
+          <div class="kv"><small>Assigned Rider</small><strong>${esc(shortId(o.assignedRiderId))}</strong></div>
+          <div class="kv"><small>Rider GPS</small><strong>${rl.available ? `${rl.lat.toFixed(4)}, ${rl.lng.toFixed(4)}` : 'Unavailable'}</strong></div>
+          <div class="kv"><small>Created</small><strong>${esc(fmtTime(o.createdAt))}</strong></div>
+        </div>
 
-  // Load real restaurants
-  const loadRestaurantsBtn = document.getElementById('loadRestaurantsBtn');
-  const restaurantsList = document.getElementById('restaurantsList');
-  if (loadRestaurantsBtn && restaurantsList) {
-    loadRestaurantsBtn.addEventListener('click', async () => {
-      restaurantsList.innerHTML = '<p class="empty-note">Loading kitchens...</p>';
-      try {
-        const res = await fetch('/api/restaurants');
-        const list = await res.json();
-        if (!Array.isArray(list) || list.length === 0) {
-          restaurantsList.innerHTML = '<p class="empty-note">No restaurants seeded yet. Use Eval Actors or register a kitchen.</p>';
-          return;
-        }
-        restaurantsList.innerHTML = list.map((r) => `
-          <div class="rest-card">
-            <h4>${escapeHtml(r.name)}</h4>
-            <p>${escapeHtml(r.cuisineType || 'Kitchen')} · ${escapeHtml(r.address || '')}</p>
-            <code>${escapeHtml(r.id)}</code>
+        ${nextTransitions.length ? `
+          <div>
+            <small class="mono-dim" style="display:block;margin-bottom:6px">Quick Status Action</small>
+            <div class="toolbar">
+              ${nextTransitions.map((st) => `<button class="btn ${st === 'CANCELLED' ? 'btn-danger' : 'btn-secondary'} btn-sm" data-transition-order="${esc(o.id)}" data-target-status="${st}">Move to ${st}</button>`).join('')}
+              <button class="btn btn-primary btn-sm" id="drawerTrackLiveBtn">Track SSE</button>
+            </div>
+          </div>` : ''}
+
+        <div>
+          <h3 style="margin:0 0 8px;font-size:13px">Items</h3>
+          <div class="table-wrap">
+            <table>
+              <tbody>
+                ${(data.items || []).map((i) => `<tr><td>${esc(i.name)} × ${i.quantity}</td><td class="mono" style="text-align:right">${fmtCurrency(i.lineTotal)}</td></tr>`).join('')}
+              </tbody>
+            </table>
           </div>
-        `).join('');
-      } catch (err) {
-        restaurantsList.innerHTML = `<p class="empty-note">Request failed: ${escapeHtml(err.message)}</p>`;
-      }
-    });
-  }
+        </div>
 
-  // Provision evaluation actors
-  const provisionEvalBtn = document.getElementById('provisionEvalBtn');
-  const evalOutput = document.getElementById('evalOutput');
-  if (provisionEvalBtn && evalOutput) {
-    provisionEvalBtn.addEventListener('click', async () => {
-      evalOutput.textContent = '// Calling POST /api/eval/actors ...';
-      try {
-        const res = await fetch('/api/eval/actors', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            riders: 3,
-            restaurants: 1,
-            customers: 2,
-            near: { lat: 28.6139, lng: 77.2090 },
-            rider_capacity: 2
-          })
+        <div>
+          <h3 style="margin:0 0 10px;font-size:13px">Status Timeline</h3>
+          <div class="timeline">
+            ${(data.timeline || []).map((h) => `
+              <div class="timeline-item">
+                <strong>${esc(h.toStatus)}</strong>
+                <p>${esc(h.reason || 'State updated')} ${h.actorRole ? `· ${esc(h.actorRole)}` : ''}</p>
+                <small>${esc(fmtTime(h.createdAt))}</small>
+              </div>`).join('')}
+          </div>
+        </div>`;
+
+      document.getElementById('drawerBody').querySelectorAll('[data-transition-order]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const target = btn.dataset.targetStatus;
+          confirmDialog(
+            `Transition to ${target}?`,
+            `Order ${shortId(o.id)} will call POST /api/orders/${shortId(o.id)}/status with status ${target}.`,
+            async () => {
+              try {
+                await window.TomatoApi.request(`/api/orders/${encodeURIComponent(o.id)}/status`, {
+                  method: 'POST',
+                  body: { status: target, reason: 'Updated from Ops Console' }
+                });
+                toast(`Order moved to ${target}`, 'success');
+                openOrderDrawer(o.id);
+                renderActiveRoute();
+              } catch (err) {
+                toast(err.message, 'error');
+              }
+            }
+          );
         });
-        const data = await res.json();
-        evalOutput.textContent = JSON.stringify(data, null, 2);
-      } catch (err) {
-        evalOutput.textContent = `// Error: ${err.message}`;
-      }
-    });
-  }
-
-  // SSE live tracker
-  let sseSource = null;
-  const connectSseBtn = document.getElementById('connectSseBtn');
-  const disconnectSseBtn = document.getElementById('disconnectSseBtn');
-  const sseOutput = document.getElementById('sseOutput');
-  if (connectSseBtn && sseOutput) {
-    connectSseBtn.addEventListener('click', () => {
-      const orderId = document.getElementById('trackOrderId').value.trim();
-      const token = document.getElementById('trackToken').value.trim();
-      if (!orderId || !token) {
-        sseOutput.textContent = '// Provide both Order UUID and JWT token.';
-        return;
-      }
-      if (sseSource) sseSource.close();
-      sseOutput.textContent = `// Opening SSE stream for order ${orderId} ...\n`;
-      const url = `/api/orders/${encodeURIComponent(orderId)}/track?token=${encodeURIComponent(token)}`;
-      sseSource = new EventSource(url);
-      sseSource.addEventListener('tracking', (evt) => {
-        sseOutput.textContent += `${evt.data}\n`;
-        sseOutput.scrollTop = sseOutput.scrollHeight;
       });
-      sseSource.onerror = () => {
-        sseOutput.textContent += '// SSE stream closed or unauthorized.\n';
-        sseSource.close();
-        sseSource = null;
-      };
-    });
-  }
-  if (disconnectSseBtn) {
-    disconnectSseBtn.addEventListener('click', () => {
-      if (sseSource) {
-        sseSource.close();
-        sseSource = null;
-        sseOutput.textContent += '// Disconnected by user.\n';
-      }
-    });
-  }
 
-  // AI Support console
-  const askSupportBtn = document.getElementById('askSupportBtn');
-  const supportOutput = document.getElementById('supportOutput');
-  if (askSupportBtn && supportOutput) {
-    askSupportBtn.addEventListener('click', async () => {
-      const orderId = document.getElementById('supportOrderId').value.trim();
-      const token = document.getElementById('supportToken').value.trim();
-      const question = document.getElementById('supportQuestion').value.trim();
-      if (!orderId || !token || !question) {
-        supportOutput.textContent = '// Provide Order UUID, JWT token, and question.';
-        return;
-      }
-      supportOutput.textContent = '// Querying POST /api/support/ask ...';
-      try {
-        const res = await fetch('/api/support/ask', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
-          },
-          body: JSON.stringify({ orderId, question })
+      const trackBtn = document.getElementById('drawerTrackLiveBtn');
+      if (trackBtn) {
+        trackBtn.addEventListener('click', () => {
+          ctx.trackOrderId = o.id;
+          closeDrawer();
+          window.location.hash = '#/tracking';
         });
-        const data = await res.json();
-        supportOutput.textContent = JSON.stringify(data, null, 2);
-      } catch (err) {
-        supportOutput.textContent = `// Error: ${err.message}`;
       }
+    } catch (err) {
+      document.getElementById('drawerBody').innerHTML = `<p class="muted">${esc(err.message)}</p>`;
+    }
+  }
+
+  function openDrawer(title, subtitle, bodyHtml) {
+    document.getElementById('drawerTitle').textContent = title;
+    document.getElementById('drawerSubtitle').textContent = subtitle || '';
+    document.getElementById('drawerBody').innerHTML = bodyHtml;
+    document.getElementById('drawerBackdrop').hidden = false;
+    document.getElementById('detailDrawer').classList.add('is-open');
+    document.getElementById('detailDrawer').setAttribute('aria-hidden', 'false');
+  }
+
+  function closeDrawer() {
+    document.getElementById('drawerBackdrop').hidden = true;
+    document.getElementById('detailDrawer').classList.remove('is-open');
+    document.getElementById('detailDrawer').setAttribute('aria-hidden', 'true');
+  }
+
+  function toast(message, type = 'info') {
+    const stack = document.getElementById('toastStack');
+    const el = document.createElement('div');
+    el.className = `toast ${type}`;
+    el.textContent = message;
+    stack.appendChild(el);
+    setTimeout(() => { el.remove(); }, 3800);
+  }
+
+  function confirmDialog(title, message, onConfirm) {
+    const modal = document.getElementById('confirmModal');
+    document.getElementById('confirmTitle').textContent = title;
+    document.getElementById('confirmMessage').textContent = message;
+    modal.hidden = false;
+    const cancelBtn = document.getElementById('confirmCancelBtn');
+    const okBtn = document.getElementById('confirmOkBtn');
+    const cleanup = () => { modal.hidden = true; okBtn.onclick = null; cancelBtn.onclick = null; };
+    cancelBtn.onclick = cleanup;
+    okBtn.onclick = async () => { cleanup(); await onConfirm(); };
+  }
+
+  /* Theme Switcher */
+  function initTheme() {
+    const saved = localStorage.getItem('tomato_theme') || 'dark';
+    applyTheme(saved);
+    document.getElementById('themeToggleBtn').addEventListener('click', () => {
+      const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      applyTheme(next);
+      localStorage.setItem('tomato_theme', next);
+      if (getRoute() === 'map') renderActiveRoute();
     });
   }
 
-  function escapeHtml(value) {
-    return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
-      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-    })[ch]);
+  function applyTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme);
+    document.getElementById('themeIconDark').hidden = theme !== 'dark';
+    document.getElementById('themeIconLight').hidden = theme === 'dark';
   }
+
+  /* Profile & Auth */
+  function updateProfileUi() {
+    const user = window.TomatoApi.getUser();
+    const avatar = document.getElementById('profileAvatar');
+    const name = document.getElementById('profileName');
+    const role = document.getElementById('profileRole');
+    const email = document.getElementById('menuEmail');
+    const badge = document.getElementById('menuRoleBadge');
+    const actions = document.getElementById('profileActions');
+
+    if (user && window.TomatoApi.getToken()) {
+      avatar.textContent = (user.fullName || user.email || '?').slice(0, 2).toUpperCase();
+      name.textContent = user.fullName || user.email;
+      role.textContent = user.role;
+      email.textContent = user.email;
+      badge.textContent = user.role;
+      actions.innerHTML = `
+        <button class="menu-action" id="switchAcctBtn">Switch Account</button>
+        <button class="menu-action danger" id="logoutBtn">Sign Out</button>`;
+      document.getElementById('switchAcctBtn').addEventListener('click', openAuthModal);
+      document.getElementById('logoutBtn').addEventListener('click', () => {
+        window.TomatoApi.clearSession();
+        updateProfileUi();
+        loadNotifications();
+        toast('Signed out', 'info');
+        renderActiveRoute();
+      });
+    } else {
+      avatar.textContent = '?';
+      name.textContent = 'Sign In';
+      role.textContent = 'Guest';
+      email.textContent = 'Not signed in';
+      badge.textContent = 'GUEST';
+      actions.innerHTML = '<button class="menu-action" id="openAuthBtn">Sign In / Register</button>';
+      document.getElementById('openAuthBtn').addEventListener('click', openAuthModal);
+    }
+  }
+
+  function openAuthModal() {
+    document.getElementById('profilePopover').hidden = true;
+    document.getElementById('authModal').hidden = false;
+  }
+
+  function closeAuthModal() {
+    document.getElementById('authModal').hidden = true;
+  }
+
+  /* Notifications */
+  async function loadNotifications() {
+    const list = document.getElementById('notifList');
+    const dot = document.getElementById('notifDot');
+    const count = document.getElementById('notifCount');
+    if (!window.TomatoApi.isAdmin()) {
+      dot.hidden = true;
+      count.textContent = '0';
+      list.innerHTML = '<p class="empty-compact">Sign in as ADMIN to view live dispatch alerts.</p>';
+      return;
+    }
+    try {
+      const { data } = await window.TomatoApi.request('/api/ops/notifications');
+      count.textContent = String(data.length);
+      dot.hidden = data.length === 0;
+      list.innerHTML = data.length === 0
+        ? '<p class="empty-compact">No dispatch alerts yet.</p>'
+        : data.map((n) => `
+          <div class="notif-item" data-open-order="${esc(n.orderId)}">
+            <strong>${esc(n.title)}</strong>
+            <p>${esc(n.detail)}</p>
+            <small>${esc(fmtTime(n.timestamp))}</small>
+          </div>`).join('');
+      list.querySelectorAll('[data-open-order]').forEach((el) => {
+        el.addEventListener('click', () => {
+          document.getElementById('notifPopover').hidden = true;
+          openOrderDrawer(el.dataset.openOrder);
+        });
+      });
+    } catch {}
+  }
+
+  /* Health Check */
+  async function checkBackendHealth() {
+    const dot = document.getElementById('sidebarHealthDot');
+    const text = document.getElementById('sidebarHealthText');
+    try {
+      const { data } = await window.TomatoApi.request('/api/health', { token: '' });
+      dot.className = 'status-dot is-up';
+      text.textContent = `API ${data.status || 'UP'}`;
+    } catch {
+      dot.className = 'status-dot is-down';
+      text.textContent = 'API Offline';
+    }
+  }
+
+  /* Global Search */
+  function openSearch() {
+    document.getElementById('searchModal').hidden = false;
+    const input = document.getElementById('globalSearchInput');
+    input.value = '';
+    renderSearchResults('');
+    setTimeout(() => input.focus(), 20);
+  }
+
+  function renderSearchResults(q) {
+    const box = document.getElementById('globalSearchResults');
+    const term = q.trim().toLowerCase();
+    const matches = Object.entries(ROUTES)
+      .filter(([, m]) => !term || m.title.toLowerCase().includes(term) || m.sub.toLowerCase().includes(term))
+      .map(([key, m]) => `<div class="search-row" data-jump="#/${key}"><span><strong>${esc(m.title)}</strong> <small class="muted">· ${esc(m.sub)}</small></span><span class="mono-dim">View</span></div>`);
+
+    if (/^[0-9a-f-]{8,}$/i.test(term)) {
+      matches.unshift(`<div class="search-row" data-jump-order="${esc(term)}"><span><strong>Inspect Order</strong> <code class="mono">${esc(term)}</code></span><span class="badge badge-cyan">Lookup</span></div>`);
+    }
+    box.innerHTML = matches.join('') || '<p class="empty-compact">No matching modules.</p>';
+    box.querySelectorAll('[data-jump]').forEach((row) => row.addEventListener('click', () => {
+      document.getElementById('searchModal').hidden = true;
+      window.location.hash = row.dataset.jump;
+    }));
+    box.querySelectorAll('[data-jump-order]').forEach((row) => row.addEventListener('click', () => {
+      document.getElementById('searchModal').hidden = true;
+      openOrderDrawer(row.dataset.jumpOrder);
+    }));
+  }
+
+  /* Mobile Sidebar */
+  function openMobileSidebar() {
+    document.getElementById('sidebar').classList.add('is-open');
+    document.getElementById('sidebarBackdrop').classList.add('is-open');
+  }
+  function closeMobileSidebar() {
+    document.getElementById('sidebar').classList.remove('is-open');
+    document.getElementById('sidebarBackdrop').classList.remove('is-open');
+  }
+
+  /* Bootstrap */
+  function init() {
+    initTheme();
+    updateProfileUi();
+    checkBackendHealth();
+    loadNotifications();
+
+    window.addEventListener('hashchange', renderActiveRoute);
+    document.getElementById('refreshBtn').addEventListener('click', () => {
+      renderActiveRoute();
+      loadNotifications();
+      checkBackendHealth();
+    });
+    document.getElementById('openSidebarBtn').addEventListener('click', openMobileSidebar);
+    document.getElementById('closeSidebarBtn').addEventListener('click', closeMobileSidebar);
+    document.getElementById('sidebarBackdrop').addEventListener('click', closeMobileSidebar);
+    document.getElementById('closeDrawerBtn').addEventListener('click', closeDrawer);
+    document.getElementById('drawerBackdrop').addEventListener('click', closeDrawer);
+
+    document.getElementById('notifBtn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      document.getElementById('profilePopover').hidden = true;
+      const p = document.getElementById('notifPopover');
+      p.hidden = !p.hidden;
+      if (!p.hidden) loadNotifications();
+    });
+    document.getElementById('profileBtn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      document.getElementById('notifPopover').hidden = true;
+      const p = document.getElementById('profilePopover');
+      p.hidden = !p.hidden;
+    });
+    document.addEventListener('click', () => {
+      document.getElementById('notifPopover').hidden = true;
+      document.getElementById('profilePopover').hidden = true;
+    });
+
+    // Auth Modal tabs & forms
+    document.getElementById('closeAuthModalBtn').addEventListener('click', closeAuthModal);
+    document.querySelectorAll('[data-auth-tab]').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('[data-auth-tab]').forEach((t) => t.classList.remove('is-active'));
+        tab.classList.add('is-active');
+        const isLogin = tab.dataset.authTab === 'login';
+        document.getElementById('loginForm').hidden = !isLogin;
+        document.getElementById('registerForm').hidden = isLogin;
+      });
+    });
+
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById('loginError');
+      errBox.hidden = true;
+      try {
+        const { data } = await window.TomatoApi.request('/api/auth/login', {
+          method: 'POST',
+          token: '',
+          body: {
+            email: document.getElementById('loginEmail').value.trim(),
+            password: document.getElementById('loginPassword').value
+          }
+        });
+        window.TomatoApi.setSession(data);
+        closeAuthModal();
+        updateProfileUi();
+        loadNotifications();
+        toast(`Signed in as ${data.fullName} (${data.role})`, 'success');
+        renderActiveRoute();
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.hidden = false;
+      }
+    });
+
+    document.getElementById('registerForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById('regError');
+      errBox.hidden = true;
+      try {
+        const { data } = await window.TomatoApi.request('/api/auth/register', {
+          method: 'POST',
+          token: '',
+          body: {
+            fullName: document.getElementById('regName').value.trim(),
+            email: document.getElementById('regEmail').value.trim(),
+            password: document.getElementById('regPassword').value,
+            role: document.getElementById('regRole').value
+          }
+        });
+        window.TomatoApi.setSession(data);
+        closeAuthModal();
+        updateProfileUi();
+        loadNotifications();
+        toast(`Account created (${data.role})`, 'success');
+        renderActiveRoute();
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.hidden = false;
+      }
+    });
+
+    // Global Search
+    document.getElementById('globalSearchBtn').addEventListener('click', openSearch);
+    document.getElementById('globalSearchInput').addEventListener('input', (e) => renderSearchResults(e.target.value));
+    document.getElementById('searchModal').addEventListener('click', (e) => {
+      if (e.target.id === 'searchModal') document.getElementById('searchModal').hidden = true;
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        openSearch();
+      } else if (e.key === 'Escape') {
+        document.getElementById('searchModal').hidden = true;
+        closeAuthModal();
+        closeDrawer();
+      }
+    });
+
+    // Light auto-refresh on map only when visible (SSE used for tracking!)
+    setInterval(() => {
+      if (getRoute() === 'map' && window.TomatoApi.isAdmin() && !document.hidden) {
+        window.TomatoViews.renderMap(viewRoot, ctx);
+      }
+    }, 10000);
+
+    renderActiveRoute();
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+  return { toast, openOrderDrawer, openAuthModal };
 })();
