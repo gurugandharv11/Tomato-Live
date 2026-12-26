@@ -5,6 +5,9 @@ window.TomatoApp = (() => {
   const { esc, shortId, fmtCurrency, fmtTime, badgeClassForStatus } = window.TomatoApi;
 
   const ROUTES = {
+    'my-orders': { title: 'My Orders', sub: 'Browse restaurants, place orders & track live', render: window.TomatoViews.renderCustomerOrders },
+    kitchen: { title: 'Kitchen Queue', sub: 'Accept paid orders, mark READY & manage menu', render: window.TomatoViews.renderKitchenQueue },
+    'rider-console': { title: 'Rider Console', sub: '5s GPS heartbeat, offers & active deliveries', render: window.TomatoViews.renderRiderConsole },
     overview: { title: 'Command Center', sub: 'Real-time PostgreSQL & Redis telemetry', render: window.TomatoViews.renderOverview },
     map: { title: 'Live Dispatch Map', sub: 'Real GPS markers from Redis GEO', render: window.TomatoViews.renderMap },
     orders: { title: 'Order Management', sub: 'Searchable, paginated order lifecycle table', render: window.TomatoViews.renderOrders },
@@ -16,6 +19,22 @@ window.TomatoApp = (() => {
     health: { title: 'System Health', sub: 'Backend, PostgreSQL, Redis, Streams & worker status', render: window.TomatoViews.renderHealth }
   };
 
+  function homeRouteForRole(role) {
+    if (role === 'CUSTOMER') return 'my-orders';
+    if (role === 'RESTAURANT') return 'kitchen';
+    if (role === 'RIDER') return 'rider-console';
+    return 'overview';
+  }
+
+  function updateNavForRole() {
+    const user = window.TomatoApi.getUser();
+    const role = (user && window.TomatoApi.getToken()) ? user.role : 'GUEST';
+    document.querySelectorAll('#sidebarNav [data-roles]').forEach((el) => {
+      const allowed = el.dataset.roles.split(',').map((s) => s.trim());
+      el.hidden = !allowed.includes(role);
+    });
+  }
+
   const ctx = {
     openDrawer,
     toast
@@ -26,12 +45,23 @@ window.TomatoApp = (() => {
   const pageSubtitle = document.getElementById('pageSubtitle');
 
   function getRoute() {
-    const hash = (window.location.hash || '#/overview').replace(/^#\/?/, '').split('?')[0];
-    return ROUTES[hash] ? hash : 'overview';
+    const hash = (window.location.hash || '').replace(/^#\/?/, '').split('?')[0];
+    if (hash && ROUTES[hash]) {
+      return hash;
+    }
+    const user = window.TomatoApi.getUser();
+    return (user && window.TomatoApi.getToken()) ? homeRouteForRole(user.role) : 'overview';
   }
 
   async function renderActiveRoute() {
-    const key = getRoute();
+    let key = getRoute();
+    const user = window.TomatoApi.getUser();
+    const role = (user && window.TomatoApi.getToken()) ? user.role : 'GUEST';
+    const adminOnly = ['overview', 'map', 'orders', 'riders', 'dispatch'];
+    if (role !== 'ADMIN' && role !== 'GUEST' && adminOnly.includes(key)) {
+      key = homeRouteForRole(role);
+      window.location.hash = `#/${key}`;
+    }
     const meta = ROUTES[key];
     pageTitle.textContent = meta.title;
     pageSubtitle.textContent = meta.sub;
@@ -227,10 +257,12 @@ window.TomatoApp = (() => {
         <button class="menu-action danger" id="logoutBtn">Sign Out</button>`;
       document.getElementById('switchAcctBtn').addEventListener('click', openAuthModal);
       document.getElementById('logoutBtn').addEventListener('click', () => {
+        if (window.TomatoViews.stopRiderAutoPing) window.TomatoViews.stopRiderAutoPing();
         window.TomatoApi.clearSession();
         updateProfileUi();
         loadNotifications();
         toast('Signed out', 'info');
+        window.location.hash = '#/overview';
         renderActiveRoute();
       });
     } else {
@@ -242,6 +274,7 @@ window.TomatoApp = (() => {
       actions.innerHTML = '<button class="menu-action" id="openAuthBtn">Sign In / Register</button>';
       document.getElementById('openAuthBtn').addEventListener('click', openAuthModal);
     }
+    updateNavForRole();
   }
 
   function openAuthModal() {
@@ -311,7 +344,16 @@ window.TomatoApp = (() => {
   function renderSearchResults(q) {
     const box = document.getElementById('globalSearchResults');
     const term = q.trim().toLowerCase();
+    const user = window.TomatoApi.getUser();
+    const role = (user && window.TomatoApi.getToken()) ? user.role : 'GUEST';
+    const adminOnly = ['overview', 'map', 'orders', 'riders', 'dispatch'];
+    const roleRoutes = { 'my-orders': 'CUSTOMER', kitchen: 'RESTAURANT', 'rider-console': 'RIDER' };
     const matches = Object.entries(ROUTES)
+      .filter(([key]) => {
+        if (roleRoutes[key] && roleRoutes[key] !== role) return false;
+        if (role !== 'ADMIN' && role !== 'GUEST' && adminOnly.includes(key)) return false;
+        return true;
+      })
       .filter(([, m]) => !term || m.title.toLowerCase().includes(term) || m.sub.toLowerCase().includes(term))
       .map(([key, m]) => `<div class="search-row" data-jump="#/${key}"><span><strong>${esc(m.title)}</strong> <small class="muted">· ${esc(m.sub)}</small></span><span class="mono-dim">View</span></div>`);
 
@@ -401,11 +443,13 @@ window.TomatoApp = (() => {
             password: document.getElementById('loginPassword').value
           }
         });
+        if (window.TomatoViews.stopRiderAutoPing) window.TomatoViews.stopRiderAutoPing();
         window.TomatoApi.setSession(data);
         closeAuthModal();
         updateProfileUi();
         loadNotifications();
         toast(`Signed in as ${data.fullName} (${data.role})`, 'success');
+        window.location.hash = `#/${homeRouteForRole(data.role)}`;
         renderActiveRoute();
       } catch (err) {
         errBox.textContent = err.message;
@@ -428,11 +472,13 @@ window.TomatoApp = (() => {
             role: document.getElementById('regRole').value
           }
         });
+        if (window.TomatoViews.stopRiderAutoPing) window.TomatoViews.stopRiderAutoPing();
         window.TomatoApi.setSession(data);
         closeAuthModal();
         updateProfileUi();
         loadNotifications();
         toast(`Account created (${data.role})`, 'success');
+        window.location.hash = `#/${homeRouteForRole(data.role)}`;
         renderActiveRoute();
       } catch (err) {
         errBox.textContent = err.message;

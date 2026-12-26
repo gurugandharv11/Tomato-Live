@@ -1265,7 +1265,470 @@ window.TomatoViews = (() => {
     }
   }
 
+  /* =========================================================
+     ROLE WORKSPACES (CUSTOMER, RESTAURANT, RIDER)
+     ========================================================= */
+  let riderAutoPingTimer = null;
+
+  function requireRole(roleName, description) {
+    return `
+      <div class="card">
+        <div class="state-panel">
+          <span class="badge badge-amber">${esc(roleName)} ACCOUNT REQUIRED</span>
+          <h3>Sign in as a ${esc(roleName)}</h3>
+          <p>${esc(description)}</p>
+          <button class="btn btn-primary" data-open-auth="1">Sign In</button>
+        </div>
+      </div>`;
+  }
+
+  async function renderCustomerOrders(root, ctx) {
+    const user = window.TomatoApi.getUser();
+    if (!user || !window.TomatoApi.getToken() || user.role !== 'CUSTOMER') {
+      root.innerHTML = requireRole('CUSTOMER', 'Sign in with a CUSTOMER account to browse restaurants, place real orders, track live SSE progress, and ask AI support.');
+      return;
+    }
+
+    root.innerHTML = skeletonGrid(3);
+    try {
+      const [restRes, ordRes] = await Promise.all([
+        window.TomatoApi.request('/api/restaurants'),
+        window.TomatoApi.request('/api/orders')
+      ]);
+      const restaurants = (restRes.data || []).filter((r) => r.open !== false);
+      const orders = ordRes.data || [];
+      const selectedRestId = ctx.custSelectedRestId && restaurants.some((r) => r.id === ctx.custSelectedRestId)
+        ? ctx.custSelectedRestId
+        : (restaurants[0]?.id || '');
+      ctx.custSelectedRestId = selectedRestId;
+
+      let menu = [];
+      if (selectedRestId) {
+        const menuRes = await window.TomatoApi.request(`/api/restaurants/${encodeURIComponent(selectedRestId)}/menu`);
+        menu = menuRes.data || [];
+      }
+
+      root.innerHTML = `
+        <div class="kpi-grid">
+          ${kpi('My Orders', orders.length, 'total placed', 'cyan')}
+          ${kpi('Active Orders', orders.filter((o) => !['DELIVERED', 'CANCELLED'].includes(o.status)).length, 'in progress', 'amber')}
+          ${kpi('Delivered', orders.filter((o) => o.status === 'DELIVERED').length, 'completed', 'green')}
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h2>Place an Order</h2>
+              <span class="badge badge-cyan">Server-Calculated Total</span>
+            </div>
+            <div class="card-body" style="display:flex;flex-direction:column;gap:12px">
+              ${restaurants.length === 0 ? '<p class="empty-compact">No open restaurants available right now.</p>' : `
+                <label class="field">
+                  <span>Restaurant</span>
+                  <select class="input" id="custRestSelect">
+                    ${restaurants.map((r) => `<option value="${esc(r.id)}" ${r.id === selectedRestId ? 'selected' : ''}>${esc(r.name)} (${esc(r.cuisineType || 'Kitchen')})</option>`).join('')}
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Menu Item</span>
+                  <select class="input" id="custItemSelect">
+                    ${menu.length === 0 ? '<option value="">No items available</option>' : menu.map((m) => `<option value="${esc(m.id)}">${esc(m.name)} — ${fmtCurrency(m.price)}</option>`).join('')}
+                  </select>
+                </label>
+                <div class="toolbar">
+                  <label class="field" style="width:110px">
+                    <span>Quantity</span>
+                    <input class="input" id="custQtyInput" type="number" min="1" max="20" value="1" />
+                  </label>
+                  <label class="field" style="flex:1">
+                    <span>Delivery Address</span>
+                    <input class="input" id="custAddrInput" placeholder="Connaught Place, New Delhi" value="Connaught Place, New Delhi" />
+                  </label>
+                </div>
+                <button class="btn btn-primary" id="custPlaceOrderBtn" ${menu.length === 0 ? 'disabled' : ''}>Place Order</button>
+                <small class="muted">Creates order with an automatic Idempotency-Key. Payment must be verified via signed webhook before the restaurant can accept.</small>
+              `}
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>My Orders</h2>
+              <span class="mono-dim">${orders.length} records</span>
+            </div>
+            <div class="table-wrap">
+              ${orders.length === 0 ? '<p class="empty-compact">No orders yet. Place your first order on the left.</p>' : `
+                <table>
+                  <thead><tr><th>Order</th><th>Status</th><th>Payment</th><th>Total</th><th>Actions</th></tr></thead>
+                  <tbody>
+                    ${orders.map((o) => `
+                      <tr>
+                        <td class="mono">${esc(shortId(o.id))}</td>
+                        <td><span class="badge ${badgeClassForStatus(o.status)}">${esc(o.status)}</span></td>
+                        <td><span class="badge ${badgeClassForStatus(o.paymentStatus)}">${esc(o.paymentStatus)}</span></td>
+                        <td class="mono">${fmtCurrency(o.total)}</td>
+                        <td style="white-space:nowrap;display:flex;gap:6px">
+                          <button class="btn btn-secondary btn-sm" data-cust-track="${esc(o.id)}">Track Live</button>
+                          <button class="btn btn-secondary btn-sm" data-cust-ask="${esc(o.id)}">Ask AI</button>
+                          ${['PLACED', 'ACCEPTED'].includes(o.status) ? `<button class="btn btn-secondary btn-sm" data-cust-cancel="${esc(o.id)}">Cancel</button>` : ''}
+                        </td>
+                      </tr>`).join('')}
+                  </tbody>
+                </table>`}
+            </div>
+          </div>
+        </div>`;
+
+      const restSel = document.getElementById('custRestSelect');
+      if (restSel) {
+        restSel.addEventListener('change', () => {
+          ctx.custSelectedRestId = restSel.value;
+          renderCustomerOrders(root, ctx);
+        });
+      }
+
+      const placeBtn = document.getElementById('custPlaceOrderBtn');
+      if (placeBtn) {
+        placeBtn.addEventListener('click', async () => {
+          const itemId = document.getElementById('custItemSelect').value;
+          const qty = Math.max(1, Number(document.getElementById('custQtyInput').value || 1));
+          const addr = document.getElementById('custAddrInput').value.trim();
+          if (!itemId) return;
+          placeBtn.disabled = true;
+          try {
+            const idem = `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+            const { data } = await window.TomatoApi.request('/api/orders', {
+              method: 'POST',
+              headers: { 'Idempotency-Key': idem },
+              body: {
+                restaurantId: selectedRestId,
+                items: [{ menuItemId: itemId, quantity: qty }],
+                deliveryAddress: addr || undefined
+              }
+            });
+            window.TomatoApp.toast(`Order ${shortId(data.id)} placed (${fmtCurrency(data.total)})`, 'success');
+            renderCustomerOrders(root, ctx);
+          } catch (err) {
+            window.TomatoApp.toast(err.message, 'error');
+            placeBtn.disabled = false;
+          }
+        });
+      }
+
+      root.querySelectorAll('[data-cust-track]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          ctx.trackOrderId = btn.dataset.custTrack;
+          window.location.hash = '#/tracking';
+        });
+      });
+      root.querySelectorAll('[data-cust-ask]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          ctx.chatOrderId = btn.dataset.custAsk;
+          window.location.hash = '#/assistant';
+        });
+      });
+      root.querySelectorAll('[data-cust-cancel]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          try {
+            await window.TomatoApi.request(`/api/orders/${encodeURIComponent(btn.dataset.custCancel)}/status`, {
+              method: 'POST',
+              body: { status: 'CANCELLED', reason: 'Cancelled by customer' }
+            });
+            window.TomatoApp.toast('Order cancelled', 'info');
+            renderCustomerOrders(root, ctx);
+          } catch (err) {
+            window.TomatoApp.toast(err.message, 'error');
+          }
+        });
+      });
+    } catch (err) {
+      root.innerHTML = errorPanel(err);
+    }
+  }
+
+  async function renderKitchenQueue(root, ctx) {
+    const user = window.TomatoApi.getUser();
+    if (!user || !window.TomatoApi.getToken() || user.role !== 'RESTAURANT') {
+      root.innerHTML = requireRole('RESTAURANT', 'Sign in with a RESTAURANT account to manage incoming orders, accept paid orders, mark orders READY for dispatch, and manage your menu.');
+      return;
+    }
+
+    root.innerHTML = skeletonGrid(3);
+    try {
+      const ordRes = await window.TomatoApi.request('/api/orders');
+      const orders = ordRes.data || [];
+      let menu = [];
+      if (user.actorId) {
+        try {
+          const menuRes = await window.TomatoApi.request(`/api/restaurants/${encodeURIComponent(user.actorId)}/menu`);
+          menu = menuRes.data || [];
+        } catch {}
+      }
+
+      root.innerHTML = `
+        <div class="kpi-grid">
+          ${kpi('Incoming (PLACED)', orders.filter((o) => o.status === 'PLACED').length, 'awaiting acceptance', 'amber')}
+          ${kpi('Preparing (ACCEPTED)', orders.filter((o) => o.status === 'ACCEPTED').length, 'in kitchen', 'cyan')}
+          ${kpi('Ready for Pickup', orders.filter((o) => o.status === 'READY').length, 'dispatched to riders', 'green')}
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Kitchen Order Queue</h2>
+            <span class="mono-dim">${orders.length} total</span>
+          </div>
+          <div class="table-wrap">
+            ${orders.length === 0 ? '<p class="empty-compact">No incoming orders yet.</p>' : `
+              <table>
+                <thead><tr><th>Order</th><th>Status</th><th>Payment</th><th>Total</th><th>Placed</th><th>Actions</th></tr></thead>
+                <tbody>
+                  ${orders.map((o) => `
+                    <tr>
+                      <td class="mono">${esc(shortId(o.id))}</td>
+                      <td><span class="badge ${badgeClassForStatus(o.status)}">${esc(o.status)}</span></td>
+                      <td><span class="badge ${badgeClassForStatus(o.paymentStatus)}">${esc(o.paymentStatus)}</span></td>
+                      <td class="mono">${fmtCurrency(o.total)}</td>
+                      <td class="mono-dim">${esc(fmtTime(o.placedAt))}</td>
+                      <td style="white-space:nowrap;display:flex;gap:6px">
+                        ${o.status === 'PLACED' ? `<button class="btn btn-primary btn-sm" data-rest-status="ACCEPTED" data-oid="${esc(o.id)}" ${o.paymentStatus !== 'SUCCEEDED' ? 'title="Payment must be verified via webhook first"' : ''}>Accept</button>` : ''}
+                        ${o.status === 'ACCEPTED' ? `<button class="btn btn-primary btn-sm" data-rest-status="READY" data-oid="${esc(o.id)}">Mark READY</button>` : ''}
+                        ${['PLACED', 'ACCEPTED'].includes(o.status) ? `<button class="btn btn-secondary btn-sm" data-rest-status="CANCELLED" data-oid="${esc(o.id)}">Cancel</button>` : ''}
+                      </td>
+                    </tr>`).join('')}
+                </tbody>
+              </table>`}
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h3>Menu Items (${menu.length})</h3></div>
+            <div class="table-wrap">
+              ${menu.length === 0 ? '<p class="empty-compact">No menu items yet. Add one on the right.</p>' : `
+                <table>
+                  <thead><tr><th>Item</th><th>Price</th></tr></thead>
+                  <tbody>${menu.map((m) => `<tr><td><strong>${esc(m.name)}</strong><br/><small class="muted">${esc(m.description || '')}</small></td><td class="mono">${fmtCurrency(m.price)}</td></tr>`).join('')}</tbody>
+                </table>`}
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h3>Add Menu Item</h3></div>
+            <div class="card-body" style="display:flex;flex-direction:column;gap:10px">
+              <input class="input" id="menuNameInput" placeholder="Item name (e.g. Paneer Tikka Bowl)" />
+              <input class="input" id="menuDescInput" placeholder="Short description" />
+              <input class="input" id="menuPriceInput" type="number" step="0.01" min="1" placeholder="Price (INR)" />
+              <button class="btn btn-primary" id="menuAddBtn">Add Item</button>
+            </div>
+          </div>
+        </div>`;
+
+      root.querySelectorAll('[data-rest-status]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          try {
+            await window.TomatoApi.request(`/api/orders/${encodeURIComponent(btn.dataset.oid)}/status`, {
+              method: 'POST',
+              body: { status: btn.dataset.restStatus }
+            });
+            window.TomatoApp.toast(`Order marked ${btn.dataset.restStatus}`, 'success');
+            renderKitchenQueue(root, ctx);
+          } catch (err) {
+            window.TomatoApp.toast(err.message, 'error');
+          }
+        });
+      });
+
+      const addBtn = document.getElementById('menuAddBtn');
+      if (addBtn) {
+        addBtn.addEventListener('click', async () => {
+          const name = document.getElementById('menuNameInput').value.trim();
+          const description = document.getElementById('menuDescInput').value.trim();
+          const price = Number(document.getElementById('menuPriceInput').value);
+          if (!name || !price || price <= 0) {
+            window.TomatoApp.toast('Enter valid item name and price.', 'error');
+            return;
+          }
+          try {
+            await window.TomatoApi.request(`/api/restaurants/${encodeURIComponent(user.actorId)}/menu`, {
+              method: 'POST',
+              body: { name, description, price }
+            });
+            window.TomatoApp.toast(`Added "${name}" to menu`, 'success');
+            renderKitchenQueue(root, ctx);
+          } catch (err) {
+            window.TomatoApp.toast(err.message, 'error');
+          }
+        });
+      }
+    } catch (err) {
+      root.innerHTML = errorPanel(err);
+    }
+  }
+
+  async function renderRiderConsole(root, ctx) {
+    const user = window.TomatoApi.getUser();
+    if (!user || !window.TomatoApi.getToken() || user.role !== 'RIDER') {
+      root.innerHTML = requireRole('RIDER', 'Sign in with a RIDER account to publish live 5s GPS pings, accept delivery offers, and complete deliveries.');
+      return;
+    }
+
+    root.innerHTML = skeletonGrid(3);
+    try {
+      const [offersRes, ordersRes] = await Promise.all([
+        window.TomatoApi.request(`/api/riders/${encodeURIComponent(user.actorId)}/offers`),
+        window.TomatoApi.request('/api/orders')
+      ]);
+      const offers = offersRes.data?.offers || [];
+      const orders = ordersRes.data || [];
+      const activeOrders = orders.filter((o) => !['DELIVERED', 'CANCELLED'].includes(o.status));
+      const latVal = ctx.riderLat ?? 28.6139;
+      const lngVal = ctx.riderLng ?? 77.2090;
+
+      root.innerHTML = `
+        <div class="kpi-grid">
+          ${kpi('Pending Offers', offers.length, '30s accept window', offers.length > 0 ? 'amber' : 'cyan')}
+          ${kpi('Active Deliveries', activeOrders.length, 'assigned to you', 'cyan')}
+          ${kpi('Completed', orders.filter((o) => o.status === 'DELIVERED').length, 'delivered orders', 'green')}
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Live GPS Heartbeat</h2>
+            <span class="badge ${riderAutoPingTimer ? 'badge-green' : 'badge-neutral'}">${riderAutoPingTimer ? 'AUTO-PING 5S ON' : 'MANUAL'}</span>
+          </div>
+          <div class="card-body">
+            <div class="toolbar">
+              <input class="input" id="riderLatInput" type="number" step="0.0001" value="${esc(latVal)}" style="width:150px" placeholder="Latitude" />
+              <input class="input" id="riderLngInput" type="number" step="0.0001" value="${esc(lngVal)}" style="width:150px" placeholder="Longitude" />
+              <button class="btn btn-primary" id="riderPingBtn">Send GPS Ping</button>
+              <button class="btn btn-secondary" id="riderAutoPingBtn">${riderAutoPingTimer ? 'Stop Auto-Ping' : 'Start Auto-Ping (5s)'}</button>
+            </div>
+            <small class="muted">Keep pings active within 60 seconds to remain ONLINE in Redis GEO and eligible for dispatch offers.</small>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h3>Pending Offers</h3><span class="mono-dim">${offers.length} active</span></div>
+            <div class="table-wrap">
+              ${offers.length === 0 ? '<p class="empty-compact">No pending delivery offers right now. Send a GPS ping to stay online.</p>' : `
+                <table>
+                  <thead><tr><th>Offer ID</th><th>Order ID</th><th>Action</th></tr></thead>
+                  <tbody>
+                    ${offers.map((of) => `
+                      <tr>
+                        <td class="mono">${esc(shortId(of.offer_id))}</td>
+                        <td class="mono">${esc(shortId(of.order_id))}</td>
+                        <td><button class="btn btn-primary btn-sm" data-accept-offer="${esc(of.offer_id)}">Accept Offer</button></td>
+                      </tr>`).join('')}
+                  </tbody>
+                </table>`}
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><h3>My Assigned Deliveries</h3></div>
+            <div class="table-wrap">
+              ${activeOrders.length === 0 ? '<p class="empty-compact">No active deliveries assigned yet.</p>' : `
+                <table>
+                  <thead><tr><th>Order</th><th>Status</th><th>Action</th></tr></thead>
+                  <tbody>
+                    ${activeOrders.map((o) => `
+                      <tr>
+                        <td class="mono">${esc(shortId(o.id))}</td>
+                        <td><span class="badge ${badgeClassForStatus(o.status)}">${esc(o.status)}</span></td>
+                        <td>
+                          ${o.status === 'READY' ? `<button class="btn btn-primary btn-sm" data-rider-status="PICKED_UP" data-oid="${esc(o.id)}">Mark Picked Up</button>` : ''}
+                          ${o.status === 'PICKED_UP' ? `<button class="btn btn-primary btn-sm" data-rider-status="DELIVERED" data-oid="${esc(o.id)}">Mark Delivered</button>` : ''}
+                        </td>
+                      </tr>`).join('')}
+                  </tbody>
+                </table>`}
+            </div>
+          </div>
+        </div>`;
+
+      const sendPing = async (silent) => {
+        const cur = window.TomatoApi.getUser();
+        if (!cur || !window.TomatoApi.getToken() || cur.role !== 'RIDER') {
+          stopRiderAutoPing();
+          return;
+        }
+        const lat = Number(document.getElementById('riderLatInput')?.value ?? ctx.riderLat ?? 28.6139);
+        const lng = Number(document.getElementById('riderLngInput')?.value ?? ctx.riderLng ?? 77.2090);
+        ctx.riderLat = lat;
+        ctx.riderLng = lng;
+        try {
+          await window.TomatoApi.request(`/api/riders/${encodeURIComponent(cur.actorId)}/location`, {
+            method: 'POST',
+            body: { lat, lng }
+          });
+          if (!silent) window.TomatoApp.toast(`GPS ping sent (${lat.toFixed(4)}, ${lng.toFixed(4)})`, 'success');
+        } catch (err) {
+          if (!silent) window.TomatoApp.toast(err.message, 'error');
+        }
+      };
+
+      document.getElementById('riderPingBtn').addEventListener('click', () => sendPing(false));
+      document.getElementById('riderAutoPingBtn').addEventListener('click', () => {
+        if (riderAutoPingTimer) {
+          clearInterval(riderAutoPingTimer);
+          riderAutoPingTimer = null;
+          window.TomatoApp.toast('Auto-ping stopped', 'info');
+        } else {
+          sendPing(false);
+          riderAutoPingTimer = setInterval(() => sendPing(true), 5000);
+          window.TomatoApp.toast('Auto-ping started (every 5s)', 'success');
+        }
+        renderRiderConsole(root, ctx);
+      });
+
+      root.querySelectorAll('[data-accept-offer]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          try {
+            await window.TomatoApi.request(`/api/riders/${encodeURIComponent(user.actorId)}/offers/${encodeURIComponent(btn.dataset.acceptOffer)}/accept`, {
+              method: 'POST'
+            });
+            window.TomatoApp.toast('Offer accepted! Order assigned to you.', 'success');
+            renderRiderConsole(root, ctx);
+          } catch (err) {
+            window.TomatoApp.toast(err.message, 'error');
+            renderRiderConsole(root, ctx);
+          }
+        });
+      });
+
+      root.querySelectorAll('[data-rider-status]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          try {
+            await window.TomatoApi.request(`/api/orders/${encodeURIComponent(btn.dataset.oid)}/status`, {
+              method: 'POST',
+              body: { status: btn.dataset.riderStatus }
+            });
+            window.TomatoApp.toast(`Order marked ${btn.dataset.riderStatus}`, 'success');
+            renderRiderConsole(root, ctx);
+          } catch (err) {
+            window.TomatoApp.toast(err.message, 'error');
+          }
+        });
+      });
+    } catch (err) {
+      root.innerHTML = errorPanel(err);
+    }
+  }
+
+  function stopRiderAutoPing() {
+    if (riderAutoPingTimer) {
+      clearInterval(riderAutoPingTimer);
+      riderAutoPingTimer = null;
+    }
+  }
+
   return {
+    stopRiderAutoPing,
+    renderCustomerOrders,
+    renderKitchenQueue,
+    renderRiderConsole,
     renderOverview,
     renderMap,
     renderOrders,

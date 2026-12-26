@@ -34,7 +34,23 @@
       </div>
 
       <nav class="sidebar-nav" id="sidebarNav">
-        <div class="nav-group">
+        <div class="nav-group" data-roles="CUSTOMER,RESTAURANT,RIDER" hidden>
+          <span class="nav-group-label">Workspace</span>
+          <a href="#/my-orders" class="nav-item" data-route="my-orders" data-roles="CUSTOMER">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+            <span>My Orders</span>
+          </a>
+          <a href="#/kitchen" class="nav-item" data-route="kitchen" data-roles="RESTAURANT">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 11h18"/><path d="M5 11v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/><path d="M12 3v4"/><path d="M8 5l1 2"/><path d="M16 5l-1 2"/></svg>
+            <span>Kitchen Queue</span>
+          </a>
+          <a href="#/rider-console" class="nav-item" data-route="rider-console" data-roles="RIDER">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-3 11.5V14l-3-3 4-3 2 3h2"/></svg>
+            <span>Rider Console</span>
+          </a>
+        </div>
+
+        <div class="nav-group" data-roles="ADMIN,GUEST">
           <span class="nav-group-label">Operations</span>
           <a href="#/overview" class="nav-item" data-route="overview">
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
