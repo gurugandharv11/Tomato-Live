@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "audit/**"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  backend-and-static-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 25 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - name: Set up Node.js 22 for plain JS syntax checks
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check static JS & simulator syntax
+        run: |
+          node --check src/main/resources/static/js/api.js
+          node --check src/main/resources/static/js/views.js
+          node --check src/main/resources/static/js/app.js
+          node --check scripts/simulate-dispatch.js
+
+      - name: Run unit, integration, security & concurrency tests (H2 PG-mode)
+        run: mvn -B clean test
+
+      - name: Run real PostgreSQL 16 & Redis 7 Testcontainers tests
+        run: mvn -B test -Dtest=PostgresTestcontainersIT,RealStackTestcontainersIT
