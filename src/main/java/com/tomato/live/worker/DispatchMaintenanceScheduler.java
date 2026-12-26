@@ -18,11 +18,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Scheduled maintenance jobs:
- * 1. Expire unaccepted delivery offers after 30 seconds and re-dispatch to next eligible rider.
- * 2. Mark riders OFFLINE after 60 seconds without a location heartbeat.
+ * Scheduled maintenance jobs running on a 5-thread pool (spring.task.scheduling.pool.size=5)
+ * with non-overlap guards and failure isolation so one slow job never blocks or crashes another.
  */
 @Component
 @ConditionalOnProperty(name = "app.dispatch.enable-scheduler", havingValue = "true", matchIfMissing = true)
@@ -35,6 +35,10 @@ public class DispatchMaintenanceScheduler {
     private final RiderRepository riderRepository;
     private final OrderRepository orderRepository;
     private final AppProperties.Dispatch dispatchProps;
+
+    private final AtomicBoolean expiryRunning = new AtomicBoolean(false);
+    private final AtomicBoolean orphanRetryRunning = new AtomicBoolean(false);
+    private final AtomicBoolean offlineEvictRunning = new AtomicBoolean(false);
 
     public DispatchMaintenanceScheduler(DispatchService dispatchService,
                                         RiderLocationStore locationStore,
@@ -50,9 +54,18 @@ public class DispatchMaintenanceScheduler {
 
     @Scheduled(fixedDelayString = "${app.dispatch.expiry-check-interval-ms:2000}")
     public void processExpiredOffers() {
-        int expired = dispatchService.expireOverdueOffers();
-        if (expired > 0) {
-            log.info("Scheduler expired and retried {} overdue delivery offer(s)", expired);
+        if (!expiryRunning.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            int expired = dispatchService.expireOverdueOffers();
+            if (expired > 0) {
+                log.info("Scheduler expired and retried {} overdue delivery offer(s)", expired);
+            }
+        } catch (Exception ex) {
+            log.error("Expired offer sweep failed (will retry next tick): {}", ex.getMessage(), ex);
+        } finally {
+            expiryRunning.set(false);
         }
     }
 
@@ -62,30 +75,48 @@ public class DispatchMaintenanceScheduler {
      */
     @Scheduled(fixedDelayString = "${app.dispatch.orphan-retry-interval-ms:10000}")
     public void retryUnassignedReadyOrders() {
-        List<Order> readyUnassigned = orderRepository.findByStatusInOrderByCreatedAtDesc(List.of(OrderStatus.READY));
-        for (Order order : readyUnassigned) {
-            if (order.getAssignedRiderId() == null) {
-                try {
-                    dispatchService.dispatchOrder(order.getId());
-                } catch (Exception ex) {
-                    log.debug("Safety-net dispatch retry skipped for {}: {}", order.getId(), ex.getMessage());
+        if (!orphanRetryRunning.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            List<Order> readyUnassigned = orderRepository.findByStatusInOrderByCreatedAtDesc(List.of(OrderStatus.READY));
+            for (Order order : readyUnassigned) {
+                if (order.getAssignedRiderId() == null) {
+                    try {
+                        dispatchService.dispatchOrder(order.getId());
+                    } catch (Exception ex) {
+                        log.debug("Safety-net dispatch retry skipped for {}: {}", order.getId(), ex.getMessage());
+                    }
                 }
             }
+        } catch (Exception ex) {
+            log.error("Orphan READY order retry sweep failed (will retry next tick): {}", ex.getMessage(), ex);
+        } finally {
+            orphanRetryRunning.set(false);
         }
     }
 
     @Scheduled(fixedDelayString = "${app.dispatch.offline-check-interval-ms:10000}")
     @Transactional
     public void evictStaleRiders() {
-        Instant now = Instant.now();
-        List<UUID> staleIds = locationStore.findAndEvictStaleRiders(
-                Duration.ofSeconds(dispatchProps.riderOfflineSeconds()), now);
-        for (UUID riderId : staleIds) {
-            int changed = riderRepository.markOffline(riderId, now);
-            if (changed > 0) {
-                log.info("Marked rider {} OFFLINE due to missing location heartbeat (> {}s)",
-                        riderId, dispatchProps.riderOfflineSeconds());
+        if (!offlineEvictRunning.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            Instant now = Instant.now();
+            List<UUID> staleIds = locationStore.findAndEvictStaleRiders(
+                    Duration.ofSeconds(dispatchProps.riderOfflineSeconds()), now);
+            for (UUID riderId : staleIds) {
+                int changed = riderRepository.markOffline(riderId, now);
+                if (changed > 0) {
+                    log.info("Marked rider {} OFFLINE due to missing location heartbeat (> {}s)",
+                            riderId, dispatchProps.riderOfflineSeconds());
+                }
             }
+        } catch (Exception ex) {
+            log.error("Stale rider eviction sweep failed (will retry next tick): {}", ex.getMessage(), ex);
+        } finally {
+            offlineEvictRunning.set(false);
         }
     }
 }

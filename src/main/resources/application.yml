@@ -33,6 +33,11 @@ spring:
   jackson:
     serialization:
       write-dates-as-timestamps: false
+  task:
+    scheduling:
+      pool:
+        size: 5
+      thread-name-prefix: tomato-sched-
 
 server:
   port: ${PORT:${SERVER_PORT:8080}}
