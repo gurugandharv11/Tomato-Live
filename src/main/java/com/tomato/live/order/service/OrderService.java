@@ -34,14 +34,20 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -66,6 +72,8 @@ public class OrderService {
     private final EtaService etaService;
     private final TrackingEventBus trackingEventBus;
     private final ObjectMapper objectMapper;
+    private final TransactionTemplate txTemplate;
+    private final TransactionTemplate readOnlyTxTemplate;
 
     public OrderService(OrderRepository orderRepository,
                         OrderItemRepository orderItemRepository,
@@ -81,7 +89,8 @@ public class OrderService {
                         DispatchStreamPublisher dispatchStreamPublisher,
                         EtaService etaService,
                         TrackingEventBus trackingEventBus,
-                        ObjectMapper objectMapper) {
+                        ObjectMapper objectMapper,
+                        PlatformTransactionManager transactionManager) {
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
         this.idempotencyRepository = idempotencyRepository;
@@ -97,9 +106,15 @@ public class OrderService {
         this.etaService = etaService;
         this.trackingEventBus = trackingEventBus;
         this.objectMapper = objectMapper;
+        this.txTemplate = new TransactionTemplate(transactionManager);
+        this.readOnlyTxTemplate = new TransactionTemplate(transactionManager);
+        this.readOnlyTxTemplate.setReadOnly(true);
     }
 
-    @Transactional
+    /**
+     * Non-transactional outer boundary ensures PostgreSQL never reuses an aborted
+     * transaction if two concurrent requests hit the UNIQUE (customer_id, idempotency_key) constraint.
+     */
     public OrderResponse createOrder(CreateOrderRequest request, String idempotencyKey, UserPrincipal principal) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             throw ApiException.badRequest("MISSING_IDEMPOTENCY_KEY", "Idempotency-Key header is required");
@@ -109,16 +124,54 @@ public class OrderService {
             throw ApiException.badRequest("INVALID_IDEMPOTENCY_KEY", "Idempotency-Key exceeds maximum length of 160");
         }
 
-        Customer customer = customerRepository.findByUserId(principal.userId())
-                .orElseThrow(() -> ApiException.forbidden("CUSTOMER_REQUIRED", "Only registered customers can place orders"));
+        Customer customer = readOnlyTxTemplate.execute(s ->
+                customerRepository.findByUserId(principal.userId())
+                        .orElseThrow(() -> ApiException.forbidden("CUSTOMER_REQUIRED", "Only registered customers can place orders")));
+        String requestHash = computeRequestHash(request);
 
-        // Fast idempotency check
-        Optional<IdempotencyRecord> existingRecord = idempotencyRepository
-                .findByCustomerIdAndIdempotencyKey(customer.getId(), cleanKey);
-        if (existingRecord.isPresent()) {
-            return deserializeOrBuildResponse(existingRecord.get());
+        // Fast idempotency check in a clean read transaction
+        OrderResponse replay = resolveExistingIdempotency(customer.getId(), cleanKey, requestHash);
+        if (replay != null) {
+            return replay;
         }
 
+        try {
+            return txTemplate.execute(status -> createOrderInTransaction(request, cleanKey, requestHash, customer, principal));
+        } catch (DataIntegrityViolationException ex) {
+            // Concurrent duplicate rolled back cleanly; read winner in a FRESH transaction
+            OrderResponse winner = resolveExistingIdempotency(customer.getId(), cleanKey, requestHash);
+            if (winner != null) {
+                return winner;
+            }
+            return readOnlyTxTemplate.execute(s -> orderRepository.findByCustomerIdAndIdempotencyKey(customer.getId(), cleanKey)
+                    .map(this::toResponse)
+                    .orElseThrow(() -> ex));
+        }
+    }
+
+    private OrderResponse resolveExistingIdempotency(UUID customerId, String cleanKey, String requestHash) {
+        return readOnlyTxTemplate.execute(status -> {
+            Optional<IdempotencyRecord> existingRecord = idempotencyRepository
+                    .findByCustomerIdAndIdempotencyKey(customerId, cleanKey);
+            if (existingRecord.isEmpty()) {
+                return null;
+            }
+            IdempotencyRecord record = existingRecord.get();
+            if (record.getRequestHash() != null && !record.getRequestHash().equals(requestHash)) {
+                throw ApiException.conflict(
+                        "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH",
+                        "Idempotency-Key was already used with a different order payload"
+                );
+            }
+            return deserializeOrBuildResponse(record);
+        });
+    }
+
+    private OrderResponse createOrderInTransaction(CreateOrderRequest request,
+                                                   String cleanKey,
+                                                   String requestHash,
+                                                   Customer customer,
+                                                   UserPrincipal principal) {
         Restaurant restaurant = restaurantRepository.findById(request.restaurantId())
                 .orElseThrow(() -> ApiException.notFound("RESTAURANT_NOT_FOUND", "Restaurant not found"));
         if (!restaurant.isOpen()) {
@@ -150,15 +203,7 @@ public class OrderService {
 
         Order order = new Order(orderId, customer.getId(), restaurant.getId(), total,
                 deliveryAddress, deliveryLat, deliveryLng, cleanKey, request.notes());
-
-        try {
-            orderRepository.saveAndFlush(order);
-        } catch (DataIntegrityViolationException ex) {
-            // Concurrent duplicate request with same (customer_id, idempotency_key)
-            return orderRepository.findByCustomerIdAndIdempotencyKey(customer.getId(), cleanKey)
-                    .map(this::toResponse)
-                    .orElseThrow(() -> ex);
-        }
+        orderRepository.saveAndFlush(order);
 
         orderItemRepository.saveAll(orderItems);
         paymentRepository.save(new Payment(UUID.randomUUID(), orderId, total, PaymentStatus.PENDING));
@@ -169,13 +214,40 @@ public class OrderService {
         OrderResponse response = toResponse(order, orderItems);
         try {
             String json = objectMapper.writeValueAsString(response);
-            idempotencyRepository.save(new IdempotencyRecord(UUID.randomUUID(), customer.getId(), cleanKey, orderId, json));
+            idempotencyRepository.saveAndFlush(new IdempotencyRecord(
+                    UUID.randomUUID(), customer.getId(), cleanKey, orderId, json, requestHash));
+        } catch (DataIntegrityViolationException ex) {
+            throw ex;
         } catch (Exception ex) {
             log.warn("Could not serialize idempotency record for order {}", orderId, ex);
         }
 
         log.info("Order {} placed by customer {} for restaurant {} total={}", orderId, customer.getId(), restaurant.getId(), total);
         return response;
+    }
+
+    private String computeRequestHash(CreateOrderRequest request) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(request.restaurantId()).append('|');
+        request.items().stream()
+                .sorted(Comparator.comparing(i -> (i.menuItemId() != null ? i.menuItemId().toString() : "")
+                        + "|" + (i.name() != null ? i.name().trim().toLowerCase() : "")))
+                .forEach(i -> sb.append(i.menuItemId() != null ? i.menuItemId() : "")
+                        .append(':')
+                        .append(i.name() != null ? i.name().trim().toLowerCase() : "")
+                        .append(':')
+                        .append(i.quantity())
+                        .append(';'));
+        sb.append('|').append(request.deliveryAddress() != null ? request.deliveryAddress().trim() : "")
+                .append('|').append(request.deliveryLat() != null ? request.deliveryLat() : "")
+                .append('|').append(request.deliveryLng() != null ? request.deliveryLng() : "")
+                .append('|').append(request.notes() != null ? request.notes().trim() : "");
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(md.digest(sb.toString().getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
     }
 
     @Transactional
