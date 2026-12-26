@@ -222,7 +222,13 @@ public class OpsPlatformService {
         result.put("avgDispatchTimeSeconds", avgDispatchSeconds);
         result.put("avgDeliveryEtaMinutes", avgDeliveryEta);
         result.put("deliverySuccessRatePercent", successRate);
-        result.put("surgeMultiplier", Math.round(surgeRatio * 100.0) / 100.0);
+        double roundedSurge = Math.round(surgeRatio * 100.0) / 100.0;
+        double effectiveRadiusKm = Math.min(25.0, surgeRatio <= 1.0
+                ? dispatchProps.searchRadiusKm()
+                : Math.round(dispatchProps.searchRadiusKm() * Math.min(surgeRatio, 2.0) * 100.0) / 100.0);
+        result.put("surgeMultiplier", roundedSurge);
+        result.put("surgeActive", roundedSurge > 1.0);
+        result.put("effectiveSearchRadiusKm", effectiveRadiusKm);
         result.put("ordersByStatus", ordersByStatus);
         result.put("offers", Map.of(
                 "pending", offerRepository.countByStatus(OfferStatus.PENDING),

@@ -79,14 +79,17 @@ public class DispatchMaintenanceScheduler {
             return;
         }
         try {
-            List<Order> readyUnassigned = orderRepository.findByStatusInOrderByCreatedAtDesc(List.of(OrderStatus.READY));
+            // Prioritize oldest READY orders first to prevent starvation under high demand / surge
+            List<Order> readyUnassigned = orderRepository.findByStatusInOrderByCreatedAtDesc(List.of(OrderStatus.READY))
+                    .stream()
+                    .filter(o -> o.getAssignedRiderId() == null)
+                    .sorted(java.util.Comparator.comparing(o -> o.getReadyAt() != null ? o.getReadyAt() : o.getCreatedAt()))
+                    .toList();
             for (Order order : readyUnassigned) {
-                if (order.getAssignedRiderId() == null) {
-                    try {
-                        dispatchService.dispatchOrder(order.getId());
-                    } catch (Exception ex) {
-                        log.debug("Safety-net dispatch retry skipped for {}: {}", order.getId(), ex.getMessage());
-                    }
+                try {
+                    dispatchService.dispatchOrder(order.getId());
+                } catch (Exception ex) {
+                    log.debug("Safety-net dispatch retry skipped for {}: {}", order.getId(), ex.getMessage());
                 }
             }
         } catch (Exception ex) {

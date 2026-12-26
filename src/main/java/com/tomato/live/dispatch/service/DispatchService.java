@@ -52,6 +52,7 @@ public class DispatchService {
     private final EtaService etaService;
     private final TrackingEventBus trackingEventBus;
     private final AppProperties.Dispatch dispatchProps;
+    private final BatchingCompatibilityService batchingService;
     private final TransactionTemplate requiresNewTx;
 
     public DispatchService(OrderRepository orderRepository,
@@ -64,6 +65,7 @@ public class DispatchService {
                            EtaService etaService,
                            TrackingEventBus trackingEventBus,
                            AppProperties.Dispatch dispatchProps,
+                           BatchingCompatibilityService batchingService,
                            PlatformTransactionManager transactionManager) {
         this.orderRepository = orderRepository;
         this.restaurantRepository = restaurantRepository;
@@ -75,6 +77,7 @@ public class DispatchService {
         this.etaService = etaService;
         this.trackingEventBus = trackingEventBus;
         this.dispatchProps = dispatchProps;
+        this.batchingService = batchingService;
         this.requiresNewTx = new TransactionTemplate(transactionManager);
         this.requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -135,23 +138,26 @@ public class DispatchService {
             }
         }
 
-        List<NearbyRider> candidates = locationStore.findNearby(
-                restaurant.getLat(),
-                restaurant.getLng(),
-                dispatchProps.searchRadiusKm(),
-                dispatchProps.maxCandidates()
-        );
-
         // Compute live surge multiplier based on unassigned READY orders vs active riders
         long unassignedReady = orderRepository.countByStatusAndAssignedRiderIdIsNull(OrderStatus.READY);
         long activeRiders = Math.max(1L, riderRepository.countByStatusIn(List.of(RiderStatus.ONLINE, RiderStatus.BUSY)));
         double surgeMultiplier = Math.max(1.0, (double) unassignedReady / activeRiders);
+        // Real surge behavior: widen search radius within safe configured cap (max 25 km)
+        double effectiveRadiusKm = batchingService.computeEffectiveSearchRadiusKm(surgeMultiplier);
+
+        List<NearbyRider> candidates = locationStore.findNearby(
+                restaurant.getLat(),
+                restaurant.getLng(),
+                effectiveRadiusKm,
+                dispatchProps.maxCandidates()
+        );
 
         Instant offlineCutoff = now.minusSeconds(dispatchProps.riderOfflineSeconds());
         Instant cooldownCutoff = now.minusSeconds(dispatchProps.effectiveExpiredRiderCooldownSeconds());
         ScoredCandidate best = null;
         int skippedInCooldown = 0;
         int skippedAtCapacity = 0;
+        int skippedIncompatibleBatch = 0;
 
         for (NearbyRider nearby : candidates) {
             Instant failedAt = lastFailedOfferAt.get(nearby.riderId());
@@ -182,27 +188,48 @@ public class DispatchService {
                 continue;
             }
 
+            // Real 2-order batching compatibility check when rider already carries an active order
+            String batchNote = null;
+            if (rider.getActiveOrders() > 0) {
+                if (rider.getActiveOrders() >= BatchingCompatibilityService.MAX_BATCH_SIZE) {
+                    skippedAtCapacity++;
+                    continue;
+                }
+                List<Order> riderActive = orderRepository.findByAssignedRiderIdAndStatusInOrderByCreatedAtAsc(
+                        rider.getId(), List.of(OrderStatus.READY, OrderStatus.PICKED_UP));
+                if (!riderActive.isEmpty()) {
+                    Order existing = riderActive.get(0);
+                    Restaurant existingRest = restaurantRepository.findById(existing.getRestaurantId()).orElse(null);
+                    BatchingCompatibilityService.BatchDecision decision =
+                            batchingService.evaluate(existing, existingRest, order, restaurant);
+                    if (!decision.compatible()) {
+                        skippedIncompatibleBatch++;
+                        continue;
+                    }
+                    batchNote = decision.reason();
+                }
+            }
+
             // Prefer riders who have never received an offer for this order over cooldown-elapsed retries
             double retryPenalty = previouslyOfferedRiders.contains(rider.getId()) ? 100.0 : 0.0;
-            // Bonus feature: 2-order batching awareness — slight score preference if nearby
-            // while still strictly prioritizing distance
             double batchingPenalty = (rider.getActiveOrders() + pendingOffers) * 0.35;
             double score = nearby.distanceKm() + batchingPenalty + retryPenalty;
             if (best == null || score < best.score()) {
-                best = new ScoredCandidate(rider, nearby.distanceKm(), score, surgeMultiplier);
+                best = new ScoredCandidate(rider, nearby.distanceKm(), score, surgeMultiplier, batchNote);
             }
         }
 
         if (best == null) {
             String reason;
             if (candidates.isEmpty()) {
-                reason = "No nearby riders found within " + dispatchProps.searchRadiusKm() + " km";
-            } else if (skippedInCooldown > 0 && skippedAtCapacity == 0) {
+                reason = String.format("No nearby riders found within %.1f km (surge=%.2fx)", effectiveRadiusKm, surgeMultiplier);
+            } else if (skippedInCooldown > 0 && skippedAtCapacity == 0 && skippedIncompatibleBatch == 0) {
                 reason = "All " + skippedInCooldown + " eligible nearby rider(s) are in cooldown after expired/rejected offers";
-            } else if (skippedAtCapacity > 0 && skippedInCooldown == 0) {
+            } else if (skippedAtCapacity > 0 && skippedInCooldown == 0 && skippedIncompatibleBatch == 0) {
                 reason = "All " + skippedAtCapacity + " nearby online rider(s) are at capacity or have full pending offers";
             } else {
-                reason = "No eligible online rider available (cooldown=" + skippedInCooldown + ", atCapacity=" + skippedAtCapacity + ")";
+                reason = String.format("No eligible online rider available (cooldown=%d, atCapacity=%d, incompatibleBatch=%d, radius=%.1fkm)",
+                        skippedInCooldown, skippedAtCapacity, skippedIncompatibleBatch, effectiveRadiusKm);
             }
             recordDispatchEvent(orderId, "EXHAUSTED", reason);
             return Optional.empty();
@@ -220,9 +247,15 @@ public class DispatchService {
         );
         try {
             DeliveryOffer saved = offerRepository.saveAndFlush(offer);
-            recordDispatchEvent(orderId, "DISPATCHED", null);
-            log.info("Created delivery offer {} for order {} -> rider {} (dist={}km, surge={}x, expires={})",
-                    saved.getId(), orderId, best.rider().getId(), saved.getDistanceKm(), saved.getSurgeScore(), expiresAt);
+            String decisionNote = null;
+            if (best.batchNote() != null) {
+                decisionNote = best.batchNote();
+            } else if (surgeMultiplier > 1.0) {
+                decisionNote = String.format("Surge %.2fx widened search radius to %.1fkm", surgeMultiplier, effectiveRadiusKm);
+            }
+            recordDispatchEvent(orderId, "DISPATCHED", decisionNote);
+            log.info("Created delivery offer {} for order {} -> rider {} (dist={}km, surge={}x, radius={}km, expires={})",
+                    saved.getId(), orderId, best.rider().getId(), saved.getDistanceKm(), saved.getSurgeScore(), effectiveRadiusKm, expiresAt);
             return Optional.of(saved);
         } catch (DataIntegrityViolationException ex) {
             // Another worker already inserted a pending offer concurrently — safe no-op
@@ -306,9 +339,17 @@ public class DispatchService {
         offerRepository.cancelOtherPendingOffers(order.getId(), offerId, now);
         recordDispatchEvent(order.getId(), "ASSIGNED", null);
 
-        Order refreshed = orderRepository.findById(order.getId()).orElse(order);
-        TrackingEvent snapshot = etaService.buildSnapshot(refreshed);
-        publishAfterCommit(snapshot);
+        // Refresh tracking + multi-order ETA streams for ALL active orders carried by this rider (batch-safe)
+        List<Order> riderActiveOrders = orderRepository.findByAssignedRiderIdAndStatusInOrderByCreatedAtAsc(
+                riderId, List.of(OrderStatus.READY, OrderStatus.PICKED_UP));
+        if (riderActiveOrders.isEmpty()) {
+            Order refreshed = orderRepository.findById(order.getId()).orElse(order);
+            publishAfterCommit(etaService.buildSnapshot(refreshed));
+        } else {
+            for (Order activeOrder : riderActiveOrders) {
+                publishAfterCommit(etaService.buildSnapshot(activeOrder));
+            }
+        }
 
         log.info("Order {} assigned to rider {} via offer {}", order.getId(), riderId, offerId);
         return Map.of(
@@ -386,5 +427,5 @@ public class DispatchService {
         return Math.round(v * 1000.0) / 1000.0;
     }
 
-    private record ScoredCandidate(Rider rider, double distanceKm, double score, double surgeMultiplier) {}
+    private record ScoredCandidate(Rider rider, double distanceKm, double score, double surgeMultiplier, String batchNote) {}
 }
