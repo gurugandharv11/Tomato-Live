@@ -48,6 +48,12 @@ public class AuthService {
 
     @Transactional
     public AuthResponse register(RegisterRequest req) {
+        if (req.role() == Role.ADMIN) {
+            throw ApiException.forbidden(
+                    "PRIVILEGED_ROLE_FORBIDDEN",
+                    "ADMIN accounts cannot be created through public registration"
+            );
+        }
         if (userRepository.existsByEmailIgnoreCase(req.email())) {
             throw ApiException.conflict("EMAIL_EXISTS", "An account with this email already exists");
         }

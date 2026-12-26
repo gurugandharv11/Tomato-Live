@@ -25,7 +25,7 @@ public class AuthController {
     }
 
     @PostMapping("/register")
-    @Operation(summary = "Register a new CUSTOMER, RESTAURANT, RIDER, or ADMIN account")
+    @Operation(summary = "Register a new CUSTOMER, RESTAURANT, or RIDER account (ADMIN registration is forbidden)")
     public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(authService.register(request));
     }
