@@ -95,6 +95,10 @@ app:
     offline-check-interval-ms: 10000
   eval:
     mode: ${EVAL_MODE:false}
+  tracking:
+    replay-ttl-seconds: 300
+    terminal-retention-seconds: 30
+    history-cleanup-interval-ms: 30000
   ai:
     api-key: ${OPENAI_API_KEY:}
     model: ${OPENAI_MODEL:gpt-4o-mini}
