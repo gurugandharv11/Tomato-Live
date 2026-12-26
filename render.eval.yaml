@@ -1,0 +1,44 @@
+# Render Blueprint — ASSIGNMENT EVALUATION deployment only.
+# Keep normal production deployments on render.yaml (EVAL_MODE=false).
+# NEVER commit secret values here; configure sync:false keys in the Render Dashboard.
+services:
+  - type: web
+    name: tomato-live-eval
+    runtime: docker
+    plan: free
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
+      - key: PORT
+        value: 8080
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_USERNAME
+        sync: false
+      - key: DATABASE_PASSWORD
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: REDIS_HOST
+        sync: false
+      - key: REDIS_PORT
+        value: 6379
+      - key: REDIS_PASSWORD
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      # Set manually in Render Dashboard to the required evaluator webhook secret.
+      - key: PAYMENT_WEBHOOK_SECRET
+        sync: false
+      # Explicitly enabled for automated assignment evaluation hooks (POST /api/eval/actors).
+      - key: EVAL_MODE
+        value: "true"
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
+      - key: FRONTEND_ORIGIN
+        sync: false
+      - key: TRUSTED_PROXIES
+        sync: false

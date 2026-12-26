@@ -15,6 +15,8 @@ services:
         sync: false
       - key: DATABASE_PASSWORD
         sync: false
+      - key: REDIS_URL
+        sync: false
       - key: REDIS_HOST
         sync: false
       - key: REDIS_PORT
@@ -25,6 +27,7 @@ services:
         generateValue: true
       - key: PAYMENT_WEBHOOK_SECRET
         sync: false
+      # Normal production keeps evaluation hooks disabled; use render.eval.yaml for evaluation deployments.
       - key: EVAL_MODE
         value: "false"
       - key: OPENAI_API_KEY
@@ -32,4 +35,6 @@ services:
       - key: OPENAI_MODEL
         value: gpt-4o-mini
       - key: FRONTEND_ORIGIN
+        sync: false
+      - key: TRUSTED_PROXIES
         sync: false
