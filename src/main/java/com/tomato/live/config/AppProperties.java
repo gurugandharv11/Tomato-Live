@@ -39,6 +39,8 @@ public class AppProperties {
             String consumerGroup,
             int maxDeliveryAttempts,
             int pendingClaimIdleSeconds,
+            int expiredRiderCooldownSeconds,
+            int maxDispatchAttemptsPerOrder,
             double avgSpeedKmph,
             boolean enableWorker,
             boolean enableScheduler,
@@ -54,6 +56,12 @@ public class AppProperties {
         }
         public int effectivePendingIdleSeconds() {
             return pendingClaimIdleSeconds > 0 ? pendingClaimIdleSeconds : 15;
+        }
+        public int effectiveExpiredRiderCooldownSeconds() {
+            return expiredRiderCooldownSeconds > 0 ? expiredRiderCooldownSeconds : 60;
+        }
+        public int effectiveMaxDispatchAttemptsPerOrder() {
+            return maxDispatchAttemptsPerOrder > 0 ? maxDispatchAttemptsPerOrder : 20;
         }
     }
 

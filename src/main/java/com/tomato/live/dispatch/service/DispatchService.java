@@ -107,10 +107,26 @@ public class DispatchService {
             return Optional.empty();
         }
 
-        Set<UUID> alreadyTriedRiders = offerRepository.findByOrderId(orderId).stream()
-                .filter(o -> o.getStatus() == OfferStatus.EXPIRED || o.getStatus() == OfferStatus.REJECTED)
-                .map(DeliveryOffer::getRiderId)
-                .collect(Collectors.toSet());
+        List<DeliveryOffer> allOffers = offerRepository.findByOrderId(orderId);
+        int maxAttempts = dispatchProps.effectiveMaxDispatchAttemptsPerOrder();
+        if (allOffers.size() >= maxAttempts) {
+            recordDispatchEvent(orderId, "EXHAUSTED",
+                    "Max dispatch attempts (" + maxAttempts + ") reached for order");
+            return Optional.empty();
+        }
+
+        // Track last EXPIRED/REJECTED timestamp per rider so riders enter a cooldown instead
+        // of being permanently banned from future dispatch retries.
+        Map<UUID, Instant> lastFailedOfferAt = new HashMap<>();
+        Set<UUID> previouslyOfferedRiders = new HashSet<>();
+        for (DeliveryOffer o : allOffers) {
+            previouslyOfferedRiders.add(o.getRiderId());
+            if (o.getStatus() == OfferStatus.EXPIRED || o.getStatus() == OfferStatus.REJECTED) {
+                Instant failedAt = o.getRespondedAt() != null ? o.getRespondedAt() : o.getExpiresAt();
+                lastFailedOfferAt.merge(o.getRiderId(), failedAt,
+                        (prev, cur) -> cur.isAfter(prev) ? cur : prev);
+            }
+        }
 
         List<NearbyRider> candidates = locationStore.findNearby(
                 restaurant.getLat(),
@@ -125,10 +141,15 @@ public class DispatchService {
         double surgeMultiplier = Math.max(1.0, (double) unassignedReady / activeRiders);
 
         Instant offlineCutoff = now.minusSeconds(dispatchProps.riderOfflineSeconds());
+        Instant cooldownCutoff = now.minusSeconds(dispatchProps.effectiveExpiredRiderCooldownSeconds());
         ScoredCandidate best = null;
+        int skippedInCooldown = 0;
+        int skippedAtCapacity = 0;
 
         for (NearbyRider nearby : candidates) {
-            if (alreadyTriedRiders.contains(nearby.riderId())) {
+            Instant failedAt = lastFailedOfferAt.get(nearby.riderId());
+            if (failedAt != null && failedAt.isAfter(cooldownCutoff)) {
+                skippedInCooldown++;
                 continue;
             }
             if (nearby.lastSeenAt() != null && nearby.lastSeenAt().isBefore(offlineCutoff)) {
@@ -143,26 +164,40 @@ public class DispatchService {
                 continue;
             }
             if (rider.remainingCapacity() <= 0) {
+                skippedAtCapacity++;
                 continue;
             }
             // Avoid dogpiling offers onto riders already saturated with active pending offers
             long pendingOffers = offerRepository.countByRiderIdAndStatusAndExpiresAtAfter(
                     rider.getId(), OfferStatus.PENDING, now);
             if (rider.remainingCapacity() - pendingOffers <= 0) {
+                skippedAtCapacity++;
                 continue;
             }
 
+            // Prefer riders who have never received an offer for this order over cooldown-elapsed retries
+            double retryPenalty = previouslyOfferedRiders.contains(rider.getId()) ? 100.0 : 0.0;
             // Bonus feature: 2-order batching awareness — slight score preference if nearby
             // while still strictly prioritizing distance
             double batchingPenalty = (rider.getActiveOrders() + pendingOffers) * 0.35;
-            double score = nearby.distanceKm() + batchingPenalty;
+            double score = nearby.distanceKm() + batchingPenalty + retryPenalty;
             if (best == null || score < best.score()) {
                 best = new ScoredCandidate(rider, nearby.distanceKm(), score, surgeMultiplier);
             }
         }
 
         if (best == null) {
-            recordDispatchEvent(orderId, "EXHAUSTED", "No eligible online rider with remaining capacity nearby");
+            String reason;
+            if (candidates.isEmpty()) {
+                reason = "No nearby riders found within " + dispatchProps.searchRadiusKm() + " km";
+            } else if (skippedInCooldown > 0 && skippedAtCapacity == 0) {
+                reason = "All " + skippedInCooldown + " eligible nearby rider(s) are in cooldown after expired/rejected offers";
+            } else if (skippedAtCapacity > 0 && skippedInCooldown == 0) {
+                reason = "All " + skippedAtCapacity + " nearby online rider(s) are at capacity or have full pending offers";
+            } else {
+                reason = "No eligible online rider available (cooldown=" + skippedInCooldown + ", atCapacity=" + skippedAtCapacity + ")";
+            }
+            recordDispatchEvent(orderId, "EXHAUSTED", reason);
             return Optional.empty();
         }
 

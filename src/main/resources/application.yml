@@ -80,6 +80,8 @@ app:
     consumer-group: dispatch-workers
     max-delivery-attempts: 5
     pending-claim-idle-seconds: 15
+    expired-rider-cooldown-seconds: 60
+    max-dispatch-attempts-per-order: 20
     avg-speed-kmph: 24.0
     enable-worker: true
     enable-scheduler: true
