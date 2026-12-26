@@ -96,6 +96,12 @@ public class OpsDashboardController {
         return ResponseEntity.ok(opsPlatformService.recentNotifications());
     }
 
+    @GetMapping("/delays/summary")
+    @Operation(summary = "Summarize active delay reasons and restaurants causing delays from real DB events")
+    public ResponseEntity<Map<String, Object>> delaysSummary() {
+        return ResponseEntity.ok(opsPlatformService.summarizeDelays());
+    }
+
     @PostMapping("/assistant")
     @Operation(summary = "Query the database-grounded AI operations assistant")
     public ResponseEntity<Map<String, Object>> assistant(@Valid @RequestBody OpsAssistantRequest request) {

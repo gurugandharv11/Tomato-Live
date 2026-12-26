@@ -1,11 +1,13 @@
 package com.tomato.live.support.service;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tomato.live.config.AppProperties;
 import com.tomato.live.customer.entity.Customer;
 import com.tomato.live.customer.repository.CustomerRepository;
 import com.tomato.live.order.entity.Order;
+import com.tomato.live.order.entity.OrderStatus;
 import com.tomato.live.security.UserPrincipal;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,8 +45,21 @@ public class AiSupportService {
     }
 
     public Map<String, Object> ask(UUID orderId, String question, UserPrincipal principal) {
-        // Strict ownership check BEFORE calling AI provider or tools
+        // Strict ownership check BEFORE any response, greeting, or AI tool execution
         Order order = toolsService.verifyOwnershipAndLoad(orderId, principal);
+
+        // Conversational greetings return naturally without querying all order/Redis tools
+        String greetingReply = matchGreeting(question);
+        if (greetingReply != null) {
+            Map<String, Object> res = new LinkedHashMap<>();
+            res.put("orderId", orderId.toString());
+            res.put("answer", greetingReply);
+            res.put("source", "greeting");
+            res.put("delayCategory", null);
+            res.put("data", Map.of());
+            return res;
+        }
+
         boolean isAdmin = principal.role().name().equals("ADMIN");
         UUID customerId = isAdmin
                 ? order.getCustomerId()
@@ -59,7 +74,13 @@ public class AiSupportService {
             try {
                 String llmAnswer = askOpenAiWithTools(orderId, customerId, isAdmin, question);
                 if (llmAnswer != null && !llmAnswer.isBlank()) {
-                    return buildResponse(orderId, llmAnswer, "openai", details, location, eta, delay);
+                    if (isGroundedAnswer(llmAnswer, details)) {
+                        return buildResponse(orderId, llmAnswer, "openai", details, location, eta, delay, false);
+                    }
+                    log.warn("Rejected ungrounded LLM answer for order {} (contradicted DB status {}); falling back to verified template",
+                            orderId, details.get("status"));
+                    String fallbackAnswer = buildDeterministicAnswer(question, details, location, eta, delay);
+                    return buildResponse(orderId, fallbackAnswer, "deterministic-db-fallback", details, location, eta, delay, true);
                 }
             } catch (Exception ex) {
                 log.warn("OpenAI provider unavailable, using deterministic DB fallback: {}", ex.getMessage());
@@ -67,7 +88,42 @@ public class AiSupportService {
         }
 
         String fallbackAnswer = buildDeterministicAnswer(question, details, location, eta, delay);
-        return buildResponse(orderId, fallbackAnswer, "deterministic-db-fallback", details, location, eta, delay);
+        return buildResponse(orderId, fallbackAnswer, "deterministic-db-fallback", details, location, eta, delay, false);
+    }
+
+    /**
+     * Rejects LLM replies that claim a conflicting terminal/lifecycle order status.
+     */
+    boolean isGroundedAnswer(String llmAnswer, Map<String, Object> verifiedDetails) {
+        if (llmAnswer == null || llmAnswer.isBlank()) return false;
+        String actualStatus = String.valueOf(verifiedDetails.get("status")).toUpperCase(Locale.ROOT);
+        String upper = llmAnswer.toUpperCase(Locale.ROOT);
+        for (OrderStatus candidate : OrderStatus.values()) {
+            String name = candidate.name();
+            if (!name.equals(actualStatus)) {
+                // If LLM explicitly asserts "is <WRONG_STATUS>" or "status: <WRONG_STATUS>"
+                if (upper.contains("IS " + name) || upper.contains("STATUS: " + name) || upper.contains("STATUS IS " + name)
+                        || upper.contains("HAS BEEN " + name)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    public static String matchGreeting(String rawQuestion) {
+        if (rawQuestion == null) return null;
+        String q = rawQuestion.trim().toLowerCase(Locale.ROOT).replaceAll("[!?.,]+$", "").trim();
+        if (q.matches("^(hi|hello|hey|hii|hlo|yo|namaste|good morning|good afternoon|good evening)$")) {
+            return "Hello! Welcome to Tomato Live. How can I help you with orders, dispatch or delivery operations?";
+        }
+        if (q.matches("^(kaise ho|kese ho|kya haal hai|kya haal|how are you|how r u)$")) {
+            return "Main badhiya hoon! Aapko order tracking ya operations mein kya help chahiye?";
+        }
+        if (q.matches("^(thanks|thank you|thx|shukriya|dhanyavaad)$")) {
+            return "You're welcome! Let me know if you need anything else about your orders or deliveries.";
+        }
+        return null;
     }
 
     private String askOpenAiWithTools(UUID orderId, UUID customerId, boolean isAdmin, String question) throws Exception {
@@ -85,7 +141,7 @@ public class AiSupportService {
             payload.put("model", aiProps.model() != null && !aiProps.model().isBlank() ? aiProps.model() : "gpt-4o-mini");
             payload.put("messages", messages);
             payload.put("tools", tools);
-            payload.put("tool_choice", turn == 0 ? "auto" : "auto");
+            payload.put("tool_choice", "auto");
 
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(aiProps.baseUrl() + "/chat/completions"))
@@ -105,7 +161,7 @@ public class AiSupportService {
             JsonNode toolCalls = messageNode.path("tool_calls");
 
             if (toolCalls.isArray() && !toolCalls.isEmpty()) {
-                messages.add(objectMapper.convertValue(messageNode, Map.class));
+                messages.add(objectMapper.convertValue(messageNode, new TypeReference<>() {}));
                 for (JsonNode call : toolCalls) {
                     String callId = call.path("id").asText();
                     String fnName = call.path("function").path("name").asText();
@@ -194,11 +250,13 @@ public class AiSupportService {
                                               Map<String, Object> details,
                                               Map<String, Object> location,
                                               Map<String, Object> eta,
-                                              Map<String, Object> delay) {
+                                              Map<String, Object> delay,
+                                              boolean validationFallback) {
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("orderId", orderId.toString());
         res.put("answer", answer);
         res.put("source", source);
+        res.put("validationFallback", validationFallback);
         res.put("delayCategory", delay.get("category"));
         res.put("data", Map.of(
                 "order", details,

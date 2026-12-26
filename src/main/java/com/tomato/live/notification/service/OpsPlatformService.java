@@ -591,7 +591,61 @@ public class OpsPlatformService {
     }
 
     @Transactional(readOnly = true)
+    public Map<String, Object> summarizeDelays() {
+        List<Order> activeOrders = orderRepository.findByStatusInOrderByCreatedAtDesc(
+                List.of(OrderStatus.PLACED, OrderStatus.ACCEPTED, OrderStatus.READY, OrderStatus.PICKED_UP));
+        Map<UUID, String> restaurantNames = restaurantRepository.findAll().stream()
+                .collect(Collectors.toMap(Restaurant::getId, Restaurant::getName, (a, b) -> a));
+
+        Map<String, Long> breakdown = new LinkedHashMap<>();
+        Map<String, Long> restaurantDelays = new LinkedHashMap<>();
+        List<Map<String, Object>> delayedItems = new ArrayList<>();
+
+        for (Order o : activeOrders) {
+            Map<String, Object> delay = supportToolsService.classifyDelayReason(o.getId());
+            String category = String.valueOf(delay.get("category"));
+            if (!"UNKNOWN".equals(category)) {
+                breakdown.merge(category, 1L, Long::sum);
+                if ("RESTAURANT_PREPARATION_DELAY".equals(category)) {
+                    restaurantDelays.merge(restaurantNames.getOrDefault(o.getRestaurantId(), o.getRestaurantId().toString()), 1L, Long::sum);
+                }
+                delayedItems.add(Map.of(
+                        "orderId", o.getId().toString(),
+                        "restaurant", restaurantNames.getOrDefault(o.getRestaurantId(), o.getRestaurantId().toString()),
+                        "status", o.getStatus().name(),
+                        "paymentStatus", o.getPaymentStatus().name(),
+                        "category", category,
+                        "explanation", String.valueOf(delay.get("explanation"))
+                ));
+            }
+        }
+
+        return Map.of(
+                "timestamp", Instant.now().toString(),
+                "totalActiveOrders", activeOrders.size(),
+                "delayedOrdersCount", delayedItems.size(),
+                "breakdownByCategory", breakdown,
+                "delayedRestaurants", restaurantDelays,
+                "items", delayedItems.stream().limit(50).toList()
+        );
+    }
+
+    @Transactional(readOnly = true)
     public Map<String, Object> askOpsAssistant(String question, UUID optionalOrderId) {
+        // Handle natural conversational greetings WITHOUT querying the database
+        if (optionalOrderId == null) {
+            String greeting = com.tomato.live.support.service.AiSupportService.matchGreeting(question);
+            if (greeting != null) {
+                return Map.of(
+                        "mode", "greeting",
+                        "source", "greeting",
+                        "answer", greeting,
+                        "data", Map.of(),
+                        "timestamp", Instant.now().toString()
+                );
+            }
+        }
+
         if (optionalOrderId != null) {
             Order order = orderRepository.findById(optionalOrderId)
                     .orElseThrow(() -> ApiException.notFound("ORDER_NOT_FOUND", "Order not found"));
